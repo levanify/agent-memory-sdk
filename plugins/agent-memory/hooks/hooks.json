@@ -1,0 +1,49 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "command -v agent-memory >/dev/null 2>&1 && agent-memory hook claude-code start || true",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "command -v agent-memory >/dev/null 2>&1 && agent-memory hook claude-code prompt || true",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "^(WebFetch$|WebSearch$|mcp__)",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "command -v agent-memory >/dev/null 2>&1 && agent-memory hook claude-code tool || true",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "command -v agent-memory >/dev/null 2>&1 && agent-memory hook claude-code stop || true",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  }
+}

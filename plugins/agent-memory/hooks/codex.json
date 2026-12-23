@@ -1,0 +1,49 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "command -v agent-memory >/dev/null 2>&1 && agent-memory hook codex start || true",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "command -v agent-memory >/dev/null 2>&1 && agent-memory hook codex prompt || true",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "^mcp__.*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "command -v agent-memory >/dev/null 2>&1 && agent-memory hook codex tool || true",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "command -v agent-memory >/dev/null 2>&1 && agent-memory hook codex stop || true",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  }
+}

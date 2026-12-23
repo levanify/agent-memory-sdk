@@ -1,0 +1,39 @@
+{
+  "name": "agent-memory",
+  "version": "0.1.0",
+  "description": "One memory you own, shared by every AI agent you use. Recalls what matters and saves each turn to your own agent-memory server.",
+  "author": {
+    "name": "agent-memory-sdk contributors"
+  },
+  "license": "Apache-2.0",
+  "keywords": [
+    "memory",
+    "mcp",
+    "hooks"
+  ],
+  "displayName": "Agent Memory",
+  "userConfig": {
+    "url": {
+      "type": "string",
+      "title": "Memory server address",
+      "description": "For example https://memory.example.com, without /mcp at the end.",
+      "required": true
+    },
+    "token": {
+      "type": "string",
+      "title": "Connection token",
+      "description": "Made for Claude Code in the memory dashboard.",
+      "sensitive": true,
+      "required": true
+    }
+  },
+  "mcpServers": {
+    "agent-memory": {
+      "type": "http",
+      "url": "${user_config.url}/mcp",
+      "headers": {
+        "Authorization": "Bearer ${user_config.token}"
+      }
+    }
+  }
+}

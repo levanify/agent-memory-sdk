@@ -1,0 +1,14 @@
+{
+  "name": "agent-memory-sdk",
+  "owner": {
+    "name": "agent-memory-sdk contributors"
+  },
+  "description": "One memory you own, shared by every AI agent you use. Recalls what matters and saves each turn to your own agent-memory server.",
+  "plugins": [
+    {
+      "name": "agent-memory",
+      "source": "./agent-memory",
+      "description": "One memory you own, shared by every AI agent you use. Recalls what matters and saves each turn to your own agent-memory server."
+    }
+  ]
+}
