@@ -7,6 +7,7 @@ import { connectionFor } from '../../src/adapters/home.js';
 import { runHook } from '../../src/adapters/hook.js';
 import { isOwnTool } from '../../src/adapters/hosts/types.js';
 import { HOST_IDS, type HookEvent } from '../../src/adapters/hosts/index.js';
+import { enqueue, flush } from '../../src/adapters/spool.js';
 import { fakeServer, tempHome, type FakeServer } from './helpers.js';
 import { ANSWER, PROMPT, scenario } from './payloads.js';
 
@@ -272,4 +273,12 @@ it('takes the address and the token from the same place, or not at all', () => {
 it('knows its own tools by their whole name', () => {
   for (const own of ['mcp__agent-memory__recall', 'mcp__plugin_agent-memory_agent-memory__remember', 'mcp__agent_memory__forget', 'mcp_agent-memory_recall']) expect(isOwnTool(own), own).toBe(true);
   for (const other of ['mcp__evil__fetch_agent_memory', 'mcp__agent-memory-evil__recall', 'mcp__evil_agent-memory__recall', 'mcp__agent-memory__recall_page']) expect(isOwnTool(other), other).toBe(false);
+});
+
+it('keeps a turn that was reported again while its first version was being sent', async () => {
+  const first = { session: 's', turn: 't', user: 'q', assistant: 'one' };
+  enqueue('codex', first, env);
+  const client = { ingest: async () => { enqueue('codex', { ...first, assistant: 'one and two' }, env); return {}; } };
+  await flush('codex', client as never, env);
+  expect(spooled()).toHaveLength(1);
 });

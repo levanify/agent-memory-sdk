@@ -50,15 +50,17 @@ const log = (message: string) => console.error(`${new Date().toISOString()} ${me
 
 /** `ready` runs once the database is open and before any request is answered. */
 export async function runServer(s: ServerSettings, ready: (service: Service) => Promise<void> = async () => {}): Promise<void> {
-  // Take the port first. Two copies of the embedded database on one folder would corrupt it, and the port is the lock.
+  // Take the port first: a second copy leaves at once, and callers wait for the database instead of failing.
   let open!: (app: Awaited<ReturnType<typeof createApp>>) => void;
   const app = new Promise<Awaited<ReturnType<typeof createApp>>>((resolve) => { open = resolve; });
   const server = await new Promise<ReturnType<typeof serve>>((resolve, reject) => {
     const x = serve({ fetch: async (request, env) => (await app).fetch(request, env), port: s.port, hostname: s.host }, () => resolve(x));
     x.once('error', (e: NodeJS.ErrnoException) => reject(e.code === 'EADDRINUSE' ? new Error(`Port ${s.port} is in use. Is agent-memory already running?`) : e));
   });
-  const service = await Service.open({ database: s.database, distiller: s.llm, embedder: s.embed, monthlyTokenLimit: s.monthlyTokenLimit });
-  await ready(service);
+  const service = await Service.open({ database: s.database, distiller: s.llm, embedder: s.embed, monthlyTokenLimit: s.monthlyTokenLimit })
+    .then(async (x) => { await ready(x); return x; })
+    // The open port would keep the process alive, and whatever watches over it would not start it again.
+    .catch((e: Error) => { log(`could not start: ${e.message}`); process.exit(1); });
   open(await createApp({ service, origin: s.origin, webDir: fileURLToPath(new URL('../../web', import.meta.url)), oidc: s.oidc, openRegistration: s.openRegistration, addressHeader: s.addressHeader, log }));
   service.startWorker(log);
   log(`agent-memory is running at ${s.origin} (listening on ${s.host}:${s.port}; distilling: ${s.llm ?? 'off'}; search by meaning: ${s.embed ?? 'off'})`);

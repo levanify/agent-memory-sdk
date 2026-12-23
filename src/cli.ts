@@ -19,6 +19,7 @@ On this computer
 
 Agents
   connect <platform> [--space <name>] [--project] [--dry-run]
+  connect <platform> --url <server>                       with a key made in its dashboard
   disconnect <platform> [--project] [--dry-run]
   platforms                                               what can be connected
 
@@ -57,8 +58,8 @@ async function main(): Promise<void> {
   const { values: flags, positionals: args } = parseArgs({
     args: rest, allowPositionals: true,
     options: {
-      port: { type: 'string' }, llm: { type: 'string' }, embed: { type: 'string' }, space: { type: 'string' }, read: { type: 'string' }, from: { type: 'string' },
-      project: { type: 'boolean' }, 'dry-run': { type: 'boolean' }, markdown: { type: 'boolean' }, local: { type: 'boolean' }, yes: { type: 'boolean' }, help: { type: 'boolean', short: 'h' },
+      port: { type: 'string' }, llm: { type: 'string' }, embed: { type: 'string' }, space: { type: 'string' }, url: { type: 'string' }, read: { type: 'string' }, from: { type: 'string' },
+      project: { type: 'boolean' }, 'dry-run': { type: 'boolean' }, markdown: { type: 'boolean' }, yes: { type: 'boolean' }, help: { type: 'boolean', short: 'h' },
     },
   });
   if (flags.help) return void console.log(HELP);
@@ -72,18 +73,12 @@ async function main(): Promise<void> {
       const { runServer, settingsFromEnv } = await import('./server/main.js');
       const settings = settingsFromEnv(env, { database: local.dataDir(env) });
       const embedded = settings.database === local.dataDir(env);
-      return runServer(settings, async (service) => {
-        if (flags.local) local.markRunning(env);
-        // On your own computer there is one user, and it is you.
-        if (embedded && !(await service.accounts.listUsers()).length) {
-          const { ownerKey } = await service.accounts.createUser({ name: 'Me' });
-          local.saveConfig(env, { ...local.readConfig(env), ownerKey });
-        }
-      });
+      return runServer(settings, async (service) => { if (embedded) await local.ownerReady(env, settings.port, service.accounts); });
     }
 
     case 'start': {
-      const url = await local.start(env, { port: flags.port ? Number(flags.port) : undefined, llm: flags.llm, embed: flags.embed });
+      const { url, reconnect } = await local.start(env, { port: flags.port ? Number(flags.port) : undefined, llm: flags.llm, embed: flags.embed });
+      if (reconnect.length) return void console.log(`Running at ${url}\nThe address changed. Connect your agents again:\n${reconnect.map((p) => `  agent-memory connect ${p}`).join('\n')}`);
       console.log(`Running at ${url}\nNext: agent-memory connect claude-code   (or: agent-memory platforms)`);
       return;
     }
@@ -97,7 +92,7 @@ async function main(): Promise<void> {
       console.log(`Connected  ${Object.keys(config.connections ?? {}).join(', ') || 'no agents yet'}`);
       if (!up) { process.exitCode = 1; return; }
       const s = await (await client()).stats();
-      console.log(`Stored     ${s.events} turns in ${s.sessions} conversations, ${s.facts.active} facts${s.facts.disputed ? `, ${s.facts.disputed} to settle in the dashboard` : ''}`);
+      console.log(`Stored     ${s.events} turns in ${s.sessions} conversations, ${s.facts.active} ${s.facts.active === 1 ? 'fact' : 'facts'}${s.facts.disputed ? `, ${s.facts.disputed} to settle in the dashboard` : ''}`);
       for (const p of s.platforms) console.log(`           ${p.platform}: ${p.events} turns, last ${p.lastAt.slice(0, 16).replace('T', ' ')} UTC`);
       console.log(`Distilling ${s.llm.model ? `${s.llm.model}, ${s.pending} turns waiting, ${s.llm.monthInputTokens + s.llm.monthOutputTokens} tokens this month` : 'off (no model set)'}`);
       if (s.llm.lastError) console.log(`           last problem: ${s.llm.lastError}`);
@@ -128,6 +123,15 @@ async function main(): Promise<void> {
       const { hostFor } = await import('./adapters/hosts/index.js');
       const platform = need(args[0], 'Which platform? See "agent-memory platforms".');
       const config = local.readConfig(env);
+      if (flags.url) {
+        // A connection made in the dashboard: this computer gets its key and never sees the owner key.
+        const url = new URL(flags.url).origin;
+        if (config.url && config.url !== url) throw new Error(`This computer uses ${config.url}. Run "agent-memory login ${url}" to change that.`);
+        const token = (env.AGENT_MEMORY_TOKEN || await ask('Key for this connection: ')).trim();
+        const { MemoryClient } = await import('./client/index.js');
+        await new MemoryClient({ url, token }).brief();
+        return report(connect(platform, { scope: flags.project ? 'project' : 'user', dryRun: flags['dry-run'], url, token }), flags['dry-run']);
+      }
       if (!config.url) throw new Error('Run "agent-memory start" first, or "agent-memory login <url>".');
       const where = { scope: flags.project ? 'project' as const : 'user' as const, dryRun: flags['dry-run'] };
       // Check the platform's files before creating anything on the server.
@@ -178,7 +182,7 @@ async function main(): Promise<void> {
       const stats = newStats();
       const total = { stored: 0, duplicates: 0, erased: 0, facts: 0 };
       for await (const batch of importer.read(path, { stats })) {
-        const r = await c?.import({ platform: kind, space: flags.space ?? batch.space, events: batch.events, facts: batch.facts });
+        const r = await c?.import({ platform: kind, space: flags.space, events: batch.events, facts: batch.facts, records: batch.records });
         if (r) for (const k of ['stored', 'duplicates', 'erased', 'facts'] as const) total[k] += r[k];
         if (process.stderr.isTTY) process.stderr.write(`\r${stats.events} turns, ${stats.facts} facts read`);
       }
@@ -204,9 +208,9 @@ async function main(): Promise<void> {
       const key = (env.AGENT_MEMORY_OWNER_KEY || await ask('Owner key: ')).trim();
       const { MemoryClient } = await import('./client/index.js');
       await new MemoryClient({ url, token: key }).stats();
-      const { connections, local: here, ...config } = local.readConfig(env);
+      const { connections, ...config } = local.readConfig(env);
       // Tokens belong to the server that issued them.
-      local.saveConfig(env, { ...config, url, ownerKey: key, ...(config.url === url && { connections, local: here }) });
+      local.saveConfig(env, { ...config, url, ownerKey: key, ...(config.url === url && { connections }) });
       console.log(`This computer now uses ${url}.${config.url !== url && Object.keys(connections ?? {}).length ? ` Connect your agents again: ${Object.keys(connections!).map((p) => `agent-memory connect ${p}`).join('; ')}` : ''}`);
       return;
     }

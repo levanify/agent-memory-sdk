@@ -4,16 +4,18 @@
  * One file per turn: hooks of several sessions run at once and must not share a file.
  */
 import { createHash } from 'node:crypto';
-import { readdirSync, rmSync, statSync } from 'node:fs';
+import { readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import type { EventInput } from '../types.js';
 import { type MemoryClient, MemoryHttpError } from '../client/index.js';
-import { memoryHome, readJson, writePrivate, type Env } from './home.js';
+import { memoryHome, writePrivate, type Env } from './home.js';
 
 const MAX_WAITING = 200;
 const PER_RUN = 20;
 
 const dir = (env: Env) => join(memoryHome(env), 'spool');
+const read = (file: string): string | undefined => { try { return readFileSync(file, 'utf8'); } catch { return undefined; } };
+const parse = (text: string): EventInput | undefined => { try { return JSON.parse(text) as EventInput; } catch { return undefined; } };
 const age = (file: string) => statSync(file, { throwIfNoEntry: false })?.mtimeMs ?? 0;
 
 /** Oldest first. */
@@ -36,13 +38,15 @@ export async function flush(platform: string, client: MemoryClient, env: Env): P
   const files = waiting(platform, env);
   const batch = files.length > PER_RUN ? [...files.slice(0, PER_RUN - 1), files.at(-1)!] : files;
   await Promise.all(batch.map(async (file) => {
-    const event = readJson<EventInput>(file);
+    const sent = read(file);
+    const event = sent && parse(sent);
     try {
       if (event) await client.ingest(event);
     } catch (error) {
       // A turn the server will never accept must not be sent for ever. Anything else can wait.
       if (!(error instanceof MemoryHttpError && [400, 413, 422].includes(error.status))) return;
     }
-    rmSync(file, { force: true });
+    // The turn may have been reported again meanwhile. Then the file holds something new.
+    if (read(file) === sent) rmSync(file, { force: true });
   }));
 }

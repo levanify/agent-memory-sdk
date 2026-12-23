@@ -1,0 +1,108 @@
+/** The program itself, started and stopped as a person would, in a home folder of its own. */
+import { execFile, execFileSync, spawn } from 'node:child_process';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { beforeAll, beforeEach, afterEach, expect, it } from 'vitest';
+
+const root = new URL('..', import.meta.url).pathname;
+const cli = join(root, 'dist/cli.js');
+let home: string;
+
+const run = (args: string[], input = ''): Promise<{ code: number; text: string }> => new Promise((resolve) => {
+  const env: Record<string, string> = { PATH: process.env.PATH!, HOME: home, AGENT_MEMORY_HOME: join(home, 'm') };
+  const child = execFile(process.execPath, [cli, ...args], { env, timeout: 90_000 }, (e, stdout, stderr) => resolve({ code: e ? Number(e.code ?? 1) : 0, text: stdout + stderr }));
+  child.stdin!.end(input);
+});
+const freePort = (): Promise<string> => new Promise((resolve) => { const s = createServer().listen(0, '127.0.0.1', () => { const { port } = s.address() as { port: number }; s.close(() => resolve(String(port))); }); });
+const config = () => JSON.parse(readFileSync(join(home, 'm/config.json'), 'utf8'));
+const holder = (): number => JSON.parse(readFileSync(join(home, 'm/data.lock'), 'utf8')).pid;
+
+beforeAll(() => { execFileSync(process.execPath, [join(root, 'node_modules/typescript/bin/tsc'), '-p', root]); }, 60_000);
+beforeEach(() => { home = mkdtempSync(join(tmpdir(), 'am-cli-')); });
+afterEach(async () => { await run(['stop']); rmSync(home, { recursive: true, force: true }); }, 30_000);
+
+it('never opens the same memory twice, and moves to another port when asked properly', async () => {
+  const [a, b] = [await freePort(), await freePort()];
+  expect((await run(['start', '--port', a])).code).toBe(0);
+  await run(['remember', 'Kept across ports']);
+  const second = await run(['start', '--port', b]);
+  expect(second).toMatchObject({ code: 1, text: expect.stringContaining('stop') });
+  // Not by another way either.
+  const foreground = await new Promise<string>((resolve) => {
+    const child = spawn(process.execPath, [cli, 'serve'], { env: { PATH: process.env.PATH!, HOME: home, AGENT_MEMORY_HOME: join(home, 'm'), PORT: b } });
+    let text = ''; child.stderr.on('data', (d) => { text += d; }); child.once('exit', () => resolve(text));
+  });
+  expect(foreground).toContain('already open in another process');
+  expect((await run(['stop'])).text).toContain('Stopped.');
+  expect((await run(['start', '--port', b])).code).toBe(0);
+  expect((await run(['recall', 'ports'])).text).toContain('Kept across ports');
+}, 120_000);
+
+it('keeps its settings through a stop, and comes back after being killed', async () => {
+  const port = await freePort();
+  await run(['start', '--port', port, '--llm', 'command:true']);
+  await run(['stop']);
+  expect((await run(['stop'])).text).toContain('not running');
+  expect((await run(['start'])).text).toContain(port);
+  expect((await run(['status'])).text).toContain('command:true');
+  process.kill(holder(), 'SIGKILL');
+  await new Promise((r) => setTimeout(r, 300));
+  expect(existsSync(join(home, 'm/data.lock'))).toBe(true);
+  expect((await run(['start'])).code).toBe(0);
+}, 120_000);
+
+it('is not fooled by a lock whose process number now belongs to another program', async () => {
+  const port = await freePort();
+  await run(['start', '--port', port]);
+  await run(['stop']);
+  const other = spawn('sleep', ['60']);
+  try {
+    writeFileSync(join(home, 'm/data.lock'), JSON.stringify({ pid: other.pid, command: `${process.execPath} ${cli} serve` }));
+    expect((await run(['stop'])).text).toContain('not running');
+    expect(other.exitCode).toBeNull();
+    expect((await run(['start'])).code).toBe(0);
+  } finally { other.kill(); }
+}, 120_000);
+
+it('says at once why it cannot start, and leaves nothing behind', async () => {
+  const port = await freePort();
+  const r = await run(['start', '--port', port, '--llm', 'gpt-5-mini']);
+  expect(r).toMatchObject({ code: 1, text: expect.stringMatching(/did not start.*model/i) });
+  expect(existsSync(join(home, 'm/data.lock'))).toBe(false);
+  expect((await run(['start', '--port', port])).code).toBe(0);
+}, 120_000);
+
+it('gives you your own memory back after using another server', async () => {
+  const [here, there] = [await freePort(), await freePort()];
+  await run(['start', '--port', here]);
+  await run(['remember', 'Mine alone']);
+  const mine = home;
+  home = mkdtempSync(join(tmpdir(), 'am-other-'));
+  await run(['start', '--port', there]);
+  const { ownerKey } = config();
+  const other = home;
+  home = mine;
+  expect((await run(['login', `http://127.0.0.1:${there}`], ownerKey)).code).toBe(0);
+  expect((await run(['recall', 'mine alone'])).text).toContain('Nothing found');
+  expect((await run(['start'])).code).toBe(0);
+  expect((await run(['recall', 'mine alone'])).text).toContain('Mine alone');
+  home = other; await run(['stop']); rmSync(other, { recursive: true, force: true });
+  home = mine;
+}, 120_000);
+
+it('connects an agent with a key made in the dashboard, without the owner key', async () => {
+  const port = await freePort();
+  await run(['start', '--port', port]);
+  const url = `http://127.0.0.1:${port}`;
+  const made = await fetch(`${url}/v1/clients`, { method: 'POST', headers: { authorization: `Bearer ${config().ownerKey}`, 'content-type': 'application/json' }, body: JSON.stringify({ name: 'Codex at work', platform: 'codex', writeSpace: 'work' }) }).then((r) => r.json()) as { token: string };
+  const server = home;
+  home = mkdtempSync(join(tmpdir(), 'am-second-'));
+  const r = await run(['connect', 'codex', '--url', url], made.token);
+  expect(r).toMatchObject({ code: 0 });
+  expect(config()).toMatchObject({ url, connections: { codex: { token: made.token } } });
+  expect(config().ownerKey).toBeUndefined();
+  rmSync(home, { recursive: true, force: true });
+  home = server;
+}, 120_000);
