@@ -1,0 +1,238 @@
+/**
+ * The contract every part of agent-memory shares: server, hook client, SDK, importers, dashboard.
+ *
+ * Two kinds of record, and only two:
+ *   Event  one finished turn, word for word, exactly as an agent platform reported it. The truth.
+ *   Fact   one short statement worth carrying forward. Either said outright ("remember ...") or
+ *          distilled from events. Always points back at the events it came from.
+ * Everything an agent is shown (the brief, recall results) is computed from these on demand.
+ */
+import { z } from 'zod';
+
+/**
+ * How far a record can be trusted, decided by the server from the channel it came through and never
+ * from what the text claims. A derived record takes the lowest trust among its sources.
+ */
+export const TRUST = {
+  /** A turn that read web pages, mail or other content from outside. */
+  external: 1,
+  /** An agent's own words: facts it chose to save, and imported history. */
+  agent: 2,
+  /** The user's words, reported by a hook running on the user's machine. */
+  user: 3,
+  /** The user confirmed it themselves in the dashboard or CLI. */
+  confirmed: 4,
+} as const;
+export type TrustName = keyof typeof TRUST;
+export const trustName = (n: number): TrustName =>
+  (Object.keys(TRUST) as TrustName[]).find((k) => TRUST[k] === n) ?? 'external';
+
+/** Spaces keep lives apart (personal, work). A connection writes to one and reads only those granted. */
+export const SpaceName = z.string().trim().toLowerCase().regex(/^[a-z0-9][a-z0-9_-]{0,39}$/);
+export const DEFAULT_SPACE = 'personal';
+
+/** Names end up in what agents read, one record per line, so none may hold a line break. */
+const line = (s: string) => s.replace(/[\s\p{Cc}]+/gu, ' ').trim();
+const Id = z.string().transform(line).pipe(z.string().min(1).max(200));
+/** A project is a hint for ranking and tidiness inside a space, for example a repository name. */
+const Project = Id;
+
+export const EventInput = z.object({
+  /** Which conversation this turn belongs to, as the platform names it. */
+  session: Id,
+  /** Unique within the session. The same (platform, session, turn) sent twice is stored once. */
+  turn: Id,
+  user: z.string().default(''),
+  assistant: z.string().default(''),
+  /** When the turn happened, which may be long before it arrives here. */
+  at: z.coerce.date().optional(),
+  project: Project.optional(),
+  /** The turn read content from outside the user's control, so nothing in it is taken on trust. */
+  external: z.boolean().default(false),
+  /** Only honoured for imports; live connections always use their own platform. */
+  platform: Id.optional(),
+}).refine((e) => e.user.trim() !== '' || e.assistant.trim() !== '', 'a turn needs some text');
+export type EventInput = z.input<typeof EventInput>;
+
+/**
+ * preference  how the user wants agents to behave ("answer in British English")
+ * profile     who the user is ("based in Singapore, data engineer")
+ * project     the state of ongoing work, decisions included ("Atlas ships on 3 March 2027")
+ * note        anything else worth keeping
+ */
+export const FactKind = z.enum(['preference', 'profile', 'project', 'note']);
+export type FactKind = z.infer<typeof FactKind>;
+
+/**
+ * active      currently believed
+ * superseded  was true or believed; a newer fact replaced it
+ * disputed    contradicts a more trusted fact, so it waits for the user
+ * archived    an agent was asked to forget it; hidden, and the user can restore or erase it
+ */
+export const FactStatus = z.enum(['active', 'superseded', 'disputed', 'archived']);
+export type FactStatus = z.infer<typeof FactStatus>;
+
+export const MAX_FACT_CHARS = 500;
+export const FactInput = z.object({
+  text: z.string().transform(line).pipe(z.string().min(1).max(MAX_FACT_CHARS)),
+  kind: FactKind.default('note'),
+  project: Project.optional(),
+  /** Ids of facts this one makes out of date. */
+  replaces: z.array(Id).max(20).default([]),
+  /** When it became true, if that is not now. */
+  since: z.coerce.date().optional(),
+});
+export type FactInput = z.input<typeof FactInput>;
+
+export interface Fact {
+  id: string;
+  text: string;
+  kind: FactKind;
+  status: FactStatus;
+  space: string;
+  project: string | null;
+  trust: TrustName;
+  platform: string;
+  /** Connection that wrote it. */
+  client: string | null;
+  since: string;
+  until: string | null;
+  replacedBy: string | null;
+  /** For a disputed fact, the more trusted fact it contradicts. */
+  disputes: string | null;
+  createdAt: string;
+  /** Ids of the events it was distilled from. Empty when it was stated outright. */
+  sources: string[];
+}
+
+export interface EventRecord {
+  id: string;
+  space: string;
+  project: string | null;
+  platform: string;
+  client: string | null;
+  session: string;
+  at: string;
+  trust: TrustName;
+  user: string;
+  assistant: string;
+}
+
+export interface SessionSummary {
+  platform: string;
+  session: string;
+  project: string | null;
+  space: string;
+  /** The first thing the user typed, shortened. Empty when nothing in it is known to be typed by the user. */
+  title: string;
+  turns: number;
+  firstAt: string;
+  lastAt: string;
+}
+
+export const BriefQuery = z.object({
+  project: Project.optional(),
+  /** Rough size limit in tokens (4 characters each). */
+  budget: z.coerce.number().int().min(100).max(8000).default(700),
+  /** The calling session, left out of "recent sessions". */
+  session: Id.optional(),
+});
+export type BriefQuery = z.input<typeof BriefQuery>;
+
+export const RecallQuery = z.object({
+  query: z.string().trim().min(1).max(20_000),
+  /**
+   * search  someone asked: return the best matches there are
+   * auto    a hook runs this on every prompt: return only strong matches, usually nothing
+   */
+  mode: z.enum(['search', 'auto']).default('search'),
+  project: Project.optional(),
+  /** The calling session, never recalled back to itself. */
+  session: Id.optional(),
+  /** Ids already shown in this session. */
+  exclude: z.array(Id).max(500).default([]),
+  limit: z.coerce.number().int().min(1).max(50).default(8),
+  budget: z.coerce.number().int().min(50).max(16_000).default(1500),
+});
+export type RecallQuery = z.input<typeof RecallQuery>;
+
+export interface RecallItem {
+  /** `f_...` for a fact, `e_...` for an event. Pass it to open() for the whole record. */
+  id: string;
+  type: 'fact' | 'event';
+  /** The fact, or the part of the turn that matched. */
+  text: string;
+  at: string;
+  platform: string;
+  project: string | null;
+  space: string;
+  trust: TrustName;
+  score: number;
+}
+
+export interface RecallResult {
+  items: RecallItem[];
+  /** The same items as text ready to hand to a model, marked as data. Empty when there are none. */
+  text: string;
+}
+
+export interface BriefResult {
+  text: string;
+  /** Facts included, so a caller can exclude them from later recalls. */
+  ids: string[];
+}
+
+export interface IngestResult {
+  stored: number;
+  /** Already known: same turn sent again, or the same text captured twice. */
+  duplicates: number;
+  /** Turns the user erased earlier. They stay erased. */
+  erased: number;
+}
+
+/** What each connection may do. `owner` is the user in person; `agent` is any AI platform. */
+export type Role = 'owner' | 'agent';
+export interface Client {
+  id: string;
+  name: string;
+  platform: string;
+  role: Role;
+  /** hook connections report the user's own words; mcp connections report what a model chose to say. */
+  channel: 'hook' | 'mcp' | 'owner';
+  writeSpace: string;
+  readSpaces: string[];
+  createdAt: string;
+  lastSeenAt: string | null;
+  /** Everything it wrote is left out of every answer, but kept. Reversible. */
+  mutedAt: string | null;
+  revokedAt: string | null;
+}
+
+export const ClientInput = z.object({
+  name: z.string().transform(line).pipe(z.string().min(1).max(80)),
+  platform: Id,
+  channel: z.enum(['hook', 'mcp']).default('hook'),
+  writeSpace: SpaceName.default(DEFAULT_SPACE),
+  /** Defaults to the write space alone. */
+  readSpaces: z.array(SpaceName).min(1).max(20).optional(),
+});
+export type ClientInput = z.input<typeof ClientInput>;
+
+export interface Stats {
+  events: number;
+  facts: Record<FactStatus, number>;
+  sessions: number;
+  platforms: { platform: string; events: number; lastAt: string }[];
+  /** Turns not yet distilled. They are already searchable. */
+  pending: number;
+  llm: { model: string | null; monthCalls: number; monthInputTokens: number; monthOutputTokens: number; monthTokenLimit: number | null; lastError: string | null };
+  embeddings: { model: string | null };
+}
+
+/** An error the caller can act on. `code` maps to an HTTP status in one place (server/http.ts). */
+export class MemoryError extends Error {
+  constructor(readonly code: 'invalid' | 'unauthorized' | 'forbidden' | 'not_found' | 'conflict', message: string) {
+    super(message);
+    this.name = 'MemoryError';
+  }
+}

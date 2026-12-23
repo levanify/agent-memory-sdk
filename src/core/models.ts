@@ -1,0 +1,151 @@
+/**
+ * The two optional models. Memory works without either: capture, keyword search, the brief and
+ * explicit "remember" need no model at all.
+ *
+ *   distiller  a small, cheap chat model that turns finished conversations into facts, in batches
+ *   embedder   adds search by meaning to search by words
+ */
+import { spawn } from 'node:child_process';
+
+export interface Usage { inputTokens: number; outputTokens: number }
+export interface Completion extends Usage { json: unknown }
+export interface Distiller {
+  name: string;
+  complete(input: { system: string; user: string; schema: object }): Promise<Completion>;
+}
+export interface Embedder {
+  name: string;
+  embed(texts: string[]): Promise<number[][]>;
+}
+
+/** The model answered, but not usefully: refused, cut off or not JSON. Asking again the same way will not help. */
+export class UnusableAnswer extends Error implements Usage {
+  override name = 'UnusableAnswer';
+  readonly inputTokens: number;
+  readonly outputTokens: number;
+  /** It was paid for all the same. */
+  constructor(message: string, usage: Usage = { inputTokens: 0, outputTokens: 0 }) {
+    super(message);
+    this.inputTokens = usage.inputTokens;
+    this.outputTokens = usage.outputTokens;
+  }
+}
+/** The provider refused this very input, for example because it is too long. */
+export class RejectedInput extends Error { override name = 'RejectedInput'; }
+
+const MAX_OUTPUT = 8000;
+const TIMEOUT_MS = 180_000;
+
+/**
+ * `anthropic/<model>`, `openai/<model>` (any OpenAI-compatible server through OPENAI_BASE_URL:
+ * Azure, Ollama, vLLM, OpenRouter, Gemini, Bedrock), or `command:<program and arguments>`, which
+ * gets the prompt on stdin. That last one lets a laptop reuse a signed-in CLI: `command:claude -p --model haiku`.
+ */
+export function distillerFrom(spec: string | undefined, env = process.env): Distiller | null {
+  if (!spec) return null;
+  if (spec.startsWith('command:')) return command(spec.slice('command:'.length).trim());
+  const [provider, model] = split(spec);
+  if (provider === 'anthropic') return anthropic(model, env);
+  if (provider === 'openai') return openai(model, env);
+  throw new Error(`Unknown model "${spec}". Use anthropic/<model>, openai/<model> or command:<program>.`);
+}
+
+export function embedderFrom(spec: string | undefined, env = process.env): Embedder | null {
+  if (!spec) return null;
+  const [provider, model] = split(spec);
+  if (provider !== 'openai') throw new Error(`Unknown embedding model "${spec}". Use openai/<model>; set OPENAI_BASE_URL for other servers.`);
+  return {
+    name: spec,
+    embed: async (texts) => {
+      const r = await post(`${openaiUrl(env, 'EMBED')}/embeddings`, openaiHeaders(env, 'EMBED'), { model, input: texts }) as { data: { index: number; embedding: number[] }[] };
+      return r.data.toSorted((a, b) => a.index - b.index).map((d) => d.embedding);
+    },
+  };
+}
+
+function split(spec: string): [string, string] {
+  const i = spec.indexOf('/');
+  return i < 0 ? [spec, ''] : [spec.slice(0, i), spec.slice(i + 1)];
+}
+
+function anthropic(model: string, env: NodeJS.ProcessEnv): Distiller {
+  return {
+    name: `anthropic/${model}`,
+    complete: async ({ system, user, schema }) => {
+      const r = await post(`${env.ANTHROPIC_BASE_URL ?? 'https://api.anthropic.com'}/v1/messages`,
+        { 'x-api-key': env.ANTHROPIC_API_KEY ?? '', 'anthropic-version': '2026-10-21' },
+        { model, max_tokens: MAX_OUTPUT, system, messages: [{ role: 'user', content: user }], output_config: { format: { type: 'json_schema', schema } } },
+      ) as { stop_reason: string; content: { type: string; text?: string }[]; usage: { input_tokens: number; output_tokens: number } };
+      const usage = { inputTokens: r.usage.input_tokens, outputTokens: r.usage.output_tokens };
+      if (r.stop_reason === 'refusal' || r.stop_reason === 'max_tokens') throw new UnusableAnswer(`The model stopped early (${r.stop_reason}).`, usage);
+      return { json: parseJson(r.content.map((c) => c.text ?? '').join(''), usage), ...usage };
+    },
+  };
+}
+
+/** Embeddings often live on a different server from chat, so OPENAI_EMBED_* wins for them when set. */
+const openaiUrl = (env: NodeJS.ProcessEnv, use?: 'EMBED') => ((use && env.OPENAI_EMBED_BASE_URL) || env.OPENAI_BASE_URL || 'https://api.openai.com/v1').replace(/\/$/, '');
+const openaiHeaders = (env: NodeJS.ProcessEnv, use?: 'EMBED'): Record<string, string> => {
+  const key = (use && env.OPENAI_EMBED_API_KEY) || env.OPENAI_API_KEY;
+  // Azure reads `api-key`; everyone else reads the bearer token and ignores the other.
+  return key ? { authorization: `Bearer ${key}`, 'api-key': key } : {};
+};
+
+function openai(model: string, env: NodeJS.ProcessEnv): Distiller {
+  return {
+    name: `openai/${model}`,
+    complete: async ({ system, user, schema }) => {
+      const r = await post(`${openaiUrl(env)}/chat/completions`, openaiHeaders(env), {
+        model, messages: [{ role: 'system', content: system }, { role: 'user', content: user }],
+        response_format: { type: 'json_schema', json_schema: { name: 'memory', strict: true, schema } },
+      }) as { choices: { finish_reason: string; message: { content: string | null; refusal?: string | null } }[]; usage?: { prompt_tokens: number; completion_tokens: number } };
+      const choice = r.choices[0];
+      const usage = { inputTokens: r.usage?.prompt_tokens ?? 0, outputTokens: r.usage?.completion_tokens ?? 0 };
+      if (!choice?.message.content || choice.finish_reason === 'length') throw new UnusableAnswer(choice?.message.refusal ?? `The model stopped early (${choice?.finish_reason}).`, usage);
+      return { json: parseJson(choice.message.content, usage), ...usage };
+    },
+  };
+}
+
+function command(line: string): Distiller {
+  const [program, ...args] = line.split(/\s+/);
+  return {
+    name: `command:${program}`,
+    complete: ({ system, user, schema }) => new Promise((resolve, reject) => {
+      const prompt = `${system}\n\nAnswer with one JSON object that matches this schema, and nothing else:\n${JSON.stringify(schema)}\n\n${user}`;
+      // The program may be an agent with our hooks installed; it must not record this as a conversation.
+      const child = spawn(program!, args, { env: { ...process.env, AGENT_MEMORY_DISABLE: '1' }, stdio: ['pipe', 'pipe', 'pipe'], timeout: TIMEOUT_MS });
+      let out = '';
+      let err = '';
+      child.stdout.setEncoding('utf8').on('data', (d) => { out += d; });
+      child.stderr.setEncoding('utf8').on('data', (d) => { err += d; });
+      child.on('error', reject);
+      child.on('close', (code) => {
+        if (code !== 0) return reject(new Error(`${program} ended with code ${code}: ${err.slice(0, 300)}`));
+        try {
+          const usage = { inputTokens: Math.ceil(prompt.length / 4), outputTokens: Math.ceil(out.length / 4) };
+          resolve({ json: parseJson(out, usage), ...usage });
+        } catch (e) { reject(e); }
+      });
+      child.stdin.on('error', () => {}); // The program may exit without reading; `close` reports why.
+      child.stdin.end(prompt);
+    }),
+  };
+}
+
+function parseJson(text: string, usage: Usage): unknown {
+  // Models that ignore the schema option tend to wrap JSON in a code fence or a sentence.
+  const from = text.indexOf('{');
+  const to = text.lastIndexOf('}');
+  try { return JSON.parse(text.slice(from, to + 1)); } catch { throw new UnusableAnswer('The model did not answer with JSON.', usage); }
+}
+
+async function post(url: string, headers: Record<string, string>, body: object): Promise<unknown> {
+  const res = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body), signal: AbortSignal.timeout(TIMEOUT_MS) });
+  // Name the status and the provider's message; never the request, which holds the user's words.
+  if (!res.ok) {
+    const problem = `${new URL(url).host} answered ${res.status}: ${(await res.text()).slice(0, 300)}`;
+    throw [400, 413, 422].includes(res.status) ? new RejectedInput(problem) : new Error(problem);
+  }
+  return res.json();
+}

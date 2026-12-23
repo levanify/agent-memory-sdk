@@ -1,0 +1,186 @@
+/**
+ * Finding things: by words (BM25, in plain Postgres) and, when an embedder is configured, by
+ * meaning. Facts and turns compete in one ranking. No model is called except to embed the question.
+ *
+ * There is no vector index on purpose. One user has thousands of rows, not billions, and an exact
+ * scan of those takes milliseconds; a shared approximate index quietly loses results for small users.
+ */
+import { TRUST, trustName, type RecallItem, type RecallQuery as RecallSchema } from '../types.js';
+import type { z } from 'zod';
+import type { Sql } from './db.js';
+import { EVENT_COLUMNS, visible, wordPrefix, type EventRow } from './engine.js';
+import type { Embedder } from './models.js';
+import { day, estimateTokens, oneLine, snippet, words } from './text.js';
+
+/** A word in more rows than this says little; it scores, but never selects. */
+const COMMON = 4000;
+const MAX_ASKED = 120;
+const MAX_WORDS = 48;
+const CANDIDATES = 2000;
+const K1 = 1.2;
+const B = 0.75;
+const RRF = 60;
+const SNIPPET_CHARS = 700;
+/** Outside content may fill at most this share of an answer, however well it matches. */
+const EXTERNAL_SHARE = 1 / 3;
+/**
+ * Share of the question's telling words one record must hold before it is offered unasked. At 0.3 memory
+ * spoke up for half of the questions that had nothing to do with it, at 0.5 for a fifth; see evals/README.md.
+ */
+const AUTO_COVERAGE = 0.5;
+/** Cosine similarity a turn needs before it is offered unasked. Measured per embedding model in evals/. */
+const AUTO_SIMILARITY = 0.55;
+
+type Query = z.output<typeof RecallSchema>;
+interface Hit { id: string; score: number; matched: string[] }
+interface Args {
+  query: Query; userId: string; view: { spaces: string[] | null; muted: string[] };
+  embedder: Embedder | null; run<T>(work: (sql: Sql) => Promise<T>): Promise<T>;
+}
+type Candidate = { id: string; kind: 'fact' | 'event'; at: Date; project: string | null; trust: number };
+
+export async function search({ query: q, userId, view, embedder, run }: Args): Promise<RecallItem[]> {
+  const prefix = wordPrefix(userId);
+  const all = words(q.query, 4000);
+  // A long prompt says what it is about at its start and asks at its end.
+  const asked = all.length > MAX_ASKED ? [...all.slice(0, MAX_ASKED * 2 / 3), ...all.slice(-MAX_ASKED / 3)] : all;
+  // Outside the transaction: a slow embedding server must not hold a database connection.
+  const vector = embedder ? await embedder.embed([q.query.slice(0, 6000)]).then((v) => v[0] ?? null, () => null) : null;
+  if (!asked.length && !vector) return [];
+
+  return run(async (sql) => {
+    const { rows: [size] } = await sql.query<{ n: number; events: number; facts: number }>(
+      `select e.n + f.n as n, e.len as events, f.len as facts from
+        (select count(*)::int as n, coalesce(avg(length), 1)::float as len from events t where user_id = $1 and ${visible('t', 2, 3)}) e,
+        (select count(*)::int as n, coalesce(avg(length), 1)::float as len from facts t where user_id = $1 and status = 'active' and ${visible('t', 2, 3)}) f`, [userId, view.spaces, view.muted]);
+    const total = size!.n;
+    if (!total) return [];
+
+    // How many rows hold each word. Rare words carry the meaning; "the usual words" select nothing.
+    const frequency = new Map<string, number>();
+    if (asked.length) {
+      const keyed = asked.map((w) => `${prefix}:${w}`);
+      for (const table of ['events', 'facts']) {
+        for (const r of (await sql.query<{ word: string; n: number }>(`select word, n from ${table}_frequency($1::text[], ${COMMON}, $2::text[], $3::text[])`, [keyed, view.spaces, view.muted])).rows) {
+          const w = r.word.slice(prefix.length + 1);
+          frequency.set(w, (frequency.get(w) ?? 0) + r.n);
+        }
+      }
+    }
+    const idf = (w: string) => Math.log(1 + (total - Math.min(total, frequency.get(w)!) + 0.5) / (frequency.get(w)! + 0.5));
+    const known = asked.filter((w) => frequency.get(w)).sort((a, b) => frequency.get(a)! - frequency.get(b)!).slice(0, MAX_WORDS);
+    const weight = new Map(known.map((w) => [w, idf(w)]));
+
+    const candidates = new Map<string, Candidate>();
+    const lexical = known.length ? await byWords(sql) : [];
+    const semantic = vector ? await byMeaning(sql, vector) : [];
+    return assemble(sql, lexical, semantic);
+
+    async function byWords(sql: Sql): Promise<Hit[]> {
+      const quote = (w: string) => `'${prefix}:${w}'`;
+      const picking: string[] = [];
+      let reach = 0;
+      for (const w of known) {
+        reach += frequency.get(w)!;
+        if (picking.length && reach > CANDIDATES) break;
+        picking.push(w);
+      }
+      // Every word is common: only rows holding all of the rarest few are worth reading.
+      const tsquery = picking.length === 1 && frequency.get(picking[0]!)! >= COMMON ? known.slice(0, 4).map(quote).join(' & ') : picking.map(quote).join(' | ');
+      const keyed = known.map((w) => `${prefix}:${w}`);
+      const { rows } = await sql.query<Candidate & { words: string[]; counts: number[]; length: number }>(
+        ['events', 'facts'].map((table) => `
+          select t.id, '${table === 'events' ? 'event' : 'fact'}' as kind, ${table === 'events' ? 't.at' : 't.since'} as at, t.project, t.trust, t.length,
+                 hit.words, hit.counts
+            from ${table} t cross join lateral (
+              select array_agg(lexeme) as words, array_agg(cardinality(positions)) as counts from unnest(t.terms) where lexeme = any($5::text[])) hit
+           where t.user_id = $1 and t.id in (select ${table}_matching($4::tsquery, ${CANDIDATES * 2}, $2::text[], $3::text[]))
+             and ${visible('t', 2, 3)}
+             and ${table === 'events' ? '($6::text is null or t.session <> $6)' : `t.status = 'active'`}`).join(' union all '),
+        [userId, view.spaces, view.muted, tsquery, keyed, q.session ?? null]);
+      return rows.map((r) => {
+        candidates.set(r.id, r);
+        const average = r.kind === 'event' ? size!.events : size!.facts;
+        const matched = r.words.map((w) => w.slice(prefix.length + 1));
+        const score = matched.reduce((sum, w, i) => {
+          const tf = r.counts[i]!;
+          return sum + weight.get(w)! * (tf * (K1 + 1)) / (tf + K1 * (1 - B + B * (r.length / average)));
+        }, 0);
+        return { id: r.id, score, matched };
+      }).sort((a, b) => b.score - a.score);
+    }
+
+    async function byMeaning(sql: Sql, v: number[]): Promise<Hit[]> {
+      const { rows } = await sql.query<Candidate & { similarity: number }>(
+        ['events', 'facts'].map((table) => `(
+          select t.id, '${table === 'events' ? 'event' : 'fact'}' as kind, ${table === 'events' ? 't.at' : 't.since'} as at, t.project, t.trust, 1 - (t.embedding <=> $4::vector) as similarity
+            from ${table} t where t.user_id = $1 and t.embedding_model = $5 and t.embedding is not null and ${visible('t', 2, 3)}
+             and ${table === 'events' ? '($6::text is null or t.session <> $6)' : `t.status = 'active'`}
+           order by t.embedding <=> $4::vector limit 50)`).join(' union all '),
+        [userId, view.spaces, view.muted, `[${v.join(',')}]`, embedder!.name, q.session ?? null]);
+      return rows.map((r) => { candidates.set(r.id, candidates.get(r.id) ?? r); return { id: r.id, score: r.similarity, matched: [] }; }).sort((a, b) => b.score - a.score);
+    }
+
+    async function assemble(sql: Sql, lexical: Hit[], semantic: Hit[]): Promise<RecallItem[]> {
+      const words = new Map(lexical.map((h) => [h.id, h]));
+      const meaning = new Map(semantic.map((h) => [h.id, h]));
+      const fused = new Map<string, number>();
+      if (semantic.length) {
+        for (const list of [lexical, semantic]) list.slice(0, 100).forEach((h, rank) => fused.set(h.id, (fused.get(h.id) ?? 0) + 1 / (RRF + rank + 1)));
+      } else for (const h of lexical) fused.set(h.id, h.score);
+
+      const excluded = new Set(q.exclude);
+      const ranked = [...fused].filter(([id]) => !excluded.has(id)).map(([id, score]) => {
+        const c = candidates.get(id)!;
+        const age = Math.max(0, Date.now() - c.at.getTime()) / 86_400_000;
+        return { c, score: score * (0.85 + 0.15 * Math.exp(-age / 180)) * (q.project && c.project === q.project ? 1.15 : 1) * (c.kind === 'fact' ? 1.1 : 1) };
+      }).filter(({ c }) => q.mode === 'search' || strong(words.get(c.id), meaning.get(c.id))).sort((a, b) => b.score - a.score);
+
+      const best = ranked[0]?.score ?? 0;
+      const chosen: typeof ranked = [];
+      let external = 0;
+      for (const r of ranked) {
+        if (chosen.length >= q.limit || r.score < best * (q.mode === 'auto' ? 0.5 : 0.1)) break;
+        if (r.c.trust === TRUST.external && ++external > Math.max(1, Math.floor(q.limit * EXTERNAL_SHARE))) continue;
+        chosen.push(r);
+      }
+      return load(sql, chosen);
+    }
+
+    /** Unasked, only a clear match is worth the reader's attention: a rare word, and not by itself unless little was asked. */
+    function strong(w: Hit | undefined, m: Hit | undefined): boolean {
+      if (m && m.score >= AUTO_SIMILARITY) return true;
+      if (!w) return false;
+      const rare = w.matched.filter((x) => frequency.get(x)! <= Math.max(3, total * 0.02));
+      if (!rare.length || (w.matched.length < 2 && asked.length > 3)) return false;
+      const top = asked.map((x) => (frequency.get(x) ? weight.get(x) ?? 0 : Math.log(1 + total))).sort((a, b) => b - a).slice(0, 8).reduce((a, b) => a + b, 0);
+      return w.matched.reduce((sum, x) => sum + weight.get(x)!, 0) >= AUTO_COVERAGE * top;
+    }
+
+    async function load(sql: Sql, chosen: { c: Candidate; score: number }[]): Promise<RecallItem[]> {
+      const ids = chosen.map((x) => x.c.id);
+      if (!ids.length) return [];
+      const events = new Map((await sql.query<EventRow>(`select ${EVENT_COLUMNS} from events e where e.user_id = $1 and e.id = any($2::text[])`, [userId, ids])).rows.map((r) => [r.id, r]));
+      const facts = new Map((await sql.query<{ id: string; text: string; space: string; platform: string; was: string | null; was_until: Date | null }>(
+        `select f.id, f.text, f.space, f.platform, o.text as was, o.until as was_until from facts f
+           left join lateral (select text, until from facts p where p.user_id = f.user_id and p.replaced_by = f.id and ${visible('p', 3, 4)} order by p.until desc limit 1) o on true
+          where f.user_id = $1 and f.id = any($2::text[])`, [userId, ids, view.spaces, view.muted])).rows.map((r) => [r.id, r]));
+      const out: RecallItem[] = [];
+      let left = q.budget;
+      for (const { c, score } of chosen) {
+        const e = events.get(c.id);
+        const f = facts.get(c.id);
+        const full = e ? eventText(e) : f!.text + (f!.was ? ` (until ${day(f!.was_until!)}: ${oneLine(f!.was, 200)})` : '');
+        const room = Math.min(SNIPPET_CHARS, left * 4 - 80);
+        if (room < 120 && out.length) break;
+        const text = e ? oneLine(snippet(full, weight, Math.max(120, room))) : full;
+        left -= estimateTokens(text) + 20;
+        out.push({ id: c.id, type: c.kind, text, at: c.at.toISOString(), platform: (e ?? f)!.platform, project: c.project, space: (e ?? f)!.space, trust: trustName(c.trust), score: Math.round(score * 1e4) / 1e4 });
+        if (left <= 0) break;
+      }
+      return out;
+    }
+  });
+}
+
+const eventText = (e: EventRow): string => [e.user_text && `User: ${e.user_text}`, e.assistant_text && `Agent: ${e.assistant_text}`].filter(Boolean).join('\n');
