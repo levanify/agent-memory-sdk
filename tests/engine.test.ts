@@ -1,7 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { MemoryError } from '../src/types.js';
 import { RejectedInput } from '../src/core/models.js';
-import { clean } from '../src/core/text.js';
+import { wordPrefix } from '../src/core/engine.js';
+import { clean, toVector } from '../src/core/text.js';
 import { openTest, topics } from './helpers.js';
 
 let t: Awaited<ReturnType<typeof openTest>>;
@@ -237,6 +238,104 @@ describe('facts and the brief', () => {
     const two = await p.owner.remember({ text: 'uses  PNPM' });
     expect(two.id).toBe(one.id);
     expect(two.trust).toBe('confirmed');
+  });
+});
+
+describe('found in review', () => {
+  it('keeps both halves of an answer reported in two parts, in either order, once', async () => {
+    const p = await t.person();
+    const a = await p.connect('claude-code');
+    const [first, last] = ['I started three background agents and will report when they are done.', 'Decision: use CockroachDB.'];
+    for (const answer of [first, last, first, last, `${first}\n\n${last}`]) await a.memory.ingest([turn(1, 'compare databases', answer)]);
+    const events = await p.owner.session('claude-code', 's1');
+    expect(events).toHaveLength(1);
+    expect(events[0]!.assistant).toBe(`${first}\n\n${last}`);
+    expect((await a.memory.recall({ query: 'cockroachdb' })).items).toHaveLength(1);
+  });
+
+  it('saves the same fact once when many save it at the same moment', async () => {
+    const p = await t.person();
+    const agents = await Promise.all(['codex', 'cursor', 'claude-code'].map((x) => p.connect(x)));
+    await Promise.all(Array.from({ length: 24 }, (_, i) => agents[i % 3]!.memory.remember({ text: 'Uses pnpm' })));
+    expect((await p.owner.facts()).total).toBe(1);
+  });
+
+  it('keeps a standing preference in the brief under a pile of newer notes', async () => {
+    const p = await t.person();
+    await p.owner.remember({ text: 'Always answer in British English', kind: 'preference', since: new Date('2025-01-01') });
+    for (let i = 0; i < 210; i++) await p.owner.remember({ text: `Note number ${i}` });
+    expect((await p.owner.brief()).text).toContain('British English');
+  }, 30_000);
+
+  it('applies an edit of capitals or project, and search follows', async () => {
+    const p = await t.person();
+    const f = await p.owner.remember({ text: 'Uses postgres', project: 'atlas' });
+    expect(await p.owner.revise(f.id, { text: 'Uses Postgres', kind: 'project', project: 'borealis' })).toMatchObject({ id: f.id, text: 'Uses Postgres', kind: 'project', project: 'borealis' });
+    expect((await p.owner.recall({ query: 'borealis' })).items).toHaveLength(1);
+    expect((await p.owner.recall({ query: 'atlas' })).items).toHaveLength(0);
+  });
+
+  it('settles a dispute against whatever has replaced the disputed fact since', async () => {
+    const p = await t.person();
+    const agent = await p.connect('codex');
+    const x = await p.owner.remember({ text: 'Deploys on Monday' });
+    const claim = await agent.memory.remember({ text: 'Deploys on Friday', replaces: [x.id] });
+    const y = await p.owner.remember({ text: 'Deploys on Tuesday', replaces: [x.id] });
+    expect((await p.owner.facts({ status: 'disputed' })).facts[0]).toMatchObject({ id: claim.id, disputes: y.id });
+    await p.owner.revise(claim.id, { status: 'active' });
+    expect((await p.owner.facts({ status: 'active' })).facts.map((f) => f.text)).toEqual(['Deploys on Friday']);
+  });
+
+  it('finds the newest and the best match even for words that are everywhere', async () => {
+    const p = await t.person();
+    const a = await p.connect('codex');
+    // Straight into the table: thousands of turns through the front door take twenty seconds.
+    for (const [i, text] of ['atlas status alpha beta', 'atlas status beta gamma', 'atlas status gamma delta'].entries()) {
+      const { vector, length } = toVector(wordPrefix(p.userId), text);
+      await t.service.db.admin.query(
+        `insert into events (user_id, id, source_key, space, client_id, platform, session, at, trust, user_text, assistant_text, text_hash, terms, length)
+         select $1, 'e_' || $2 || '_' || n, 'k' || $2 || '_' || n, 'personal', $3, 'codex', 'old', now() - interval '100 days' + n * interval '1 minute', 3, $4, '', 'h' || $2 || '_' || n, $5::tsvector, $6 from generate_series(1, 1500) n`,
+        [p.userId, String(i), a.client.id, text, vector, length]);
+    }
+    await a.memory.ingest([{ session: 'new', turn: '1', user: 'atlas atlas atlas', assistant: '' }]);
+    expect((await a.memory.recall({ query: 'atlas' })).items[0]!.text).toContain('atlas atlas atlas');
+    expect((await a.memory.recall({ query: 'atlas status alpha beta gamma delta' })).items.length).toBeGreaterThan(0);
+  }, 60_000);
+
+  it('gives the same memory back from an export, on another server too', async () => {
+    const p = await t.person();
+    const a = await p.connect('claude-code', { writeSpace: 'work' });
+    const muted = await p.connect('cursor');
+    await a.memory.ingest([turn(1, 'I live in Lisbon'), turn(2, 'secret plan')]);
+    await muted.memory.ingest([{ ...turn(1, 'planted'), session: 'm' }]);
+    await t.service.accounts.updateClient(p.userId, muted.client.id, { muted: true });
+    const old = await p.owner.remember({ text: 'Likes tea', kind: 'preference' });
+    await p.owner.remember({ text: 'Likes coffee', kind: 'preference', replaces: [old.id] });
+    const gone = await p.owner.remember({ text: 'Has a cat' });
+    await p.owner.archive(gone.id);
+    const [, second] = await p.owner.session('claude-code', 's1');
+    await p.owner.eraseEvents({ ids: [second!.id] });
+    await t.service.db.admin.query(`update events set distilled_at = now() where user_id = $1`, [p.userId]);
+    const dump = async (m: typeof p.owner) => { const out: Record<string, unknown>[] = []; for await (const l of m.exportLines()) for (const x of l.trim().split('\n')) out.push(JSON.parse(x)); return out.filter((r) => r.type !== 'agent-memory'); };
+    const lines = await dump(await (async () => t.service.memory((await t.service.accounts.principal(p.ownerKey))!))());
+    expect(lines.some((l) => l.user === 'planted')).toBe(false);
+
+    const q = await t.person('Same person, new server');
+    expect(await q.owner.restore(lines as never)).toEqual({ stored: 1, facts: 3, duplicates: 0, erased: 0 });
+    const strip = (rows: Record<string, unknown>[]) => rows.map(({ client, ...r }) => r);
+    expect(strip(await dump(q.owner))).toEqual(strip(lines));
+    expect(await q.owner.restore(lines as never)).toEqual({ stored: 0, facts: 0, duplicates: 4, erased: 0 });
+    const c = await q.connect('claude-code', { writeSpace: 'work' });
+    expect(await c.memory.ingest([turn(2, 'secret plan')])).toMatchObject({ erased: 1 });
+    await expect(c.memory.restore(lines as never)).rejects.toThrow(/Only the user/);
+  });
+
+  it('makes the whole of a long text searchable, in languages without spaces too', async () => {
+    const p = await t.person();
+    const a = await p.connect('codex');
+    const filler = Array.from({ length: 7000 }, (_, i) => String.fromCodePoint(0x4e00 + ((i * 7919) % 15000))).join('');
+    await a.memory.ingest([turn(1, filler, '答案是熊猫咖啡馆')]);
+    expect((await a.memory.recall({ query: '熊猫咖啡馆' })).items).toHaveLength(1);
   });
 });
 

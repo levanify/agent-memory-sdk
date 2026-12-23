@@ -12,8 +12,8 @@ import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { FactKind, MAX_FACT_CHARS, TRUST } from '../types.js';
 import type { Db, Sql } from './db.js';
-import { closeFacts, EVENT_COLUMNS, insertFact, wordPrefix, type EventRow } from './engine.js';
-import { UnusableAnswer, type Distiller, type Usage } from './models.js';
+import { closeFacts, EVENT_COLUMNS, factKey, insertFact, wasErased, wordPrefix, type EventRow } from './engine.js';
+import { RejectedInput, UnusableAnswer, type Distiller, type Usage } from './models.js';
 import { clip, day, estimateTokens, words } from './text.js';
 
 const BATCH_TOKENS = 12_000;
@@ -21,6 +21,8 @@ const BATCH_TURNS = 60;
 const KNOWN_FACTS = 80;
 const LEASE_SECONDS = 300;
 const MAX_BATCHES = 50;
+/** So many failed calls without one that worked: it is the model or its settings, not the turns. */
+const GIVE_UP_AFTER = 10;
 
 /** Turns and facts of a muted connection are not read. They wait, in case it is unmuted. */
 const heard = (alias: string, muted: number) => `(${alias}.client_id is null or ${alias}.client_id::text <> all($${muted}::text[]))`;
@@ -81,6 +83,12 @@ interface KnownFact { id: string; text: string; kind: string; project: string | 
 interface Batch { space: string; events: (EventRow & { text_hash: string })[]; known: KnownFact[] }
 
 export interface DistillResult { events: number; facts: number }
+/** One pass over a user's pending turns. */
+interface Run {
+  userId: string; lease: string; worked: boolean; failures: number; lastError?: Error;
+  /** Turns the model could not handle even alone. They are given up only if the model handled others. */
+  suspects: Map<string, string>;
+}
 
 export class DistillWorker {
   constructor(private readonly db: Db, private readonly model: Distiller, private readonly options: { monthlyTokenLimit: number | null }) {}
@@ -110,15 +118,22 @@ export class DistillWorker {
          where distilling.lease_until is null or distilling.lease_until < now() returning user_id`, [userId, lease, LEASE_SECONDS]);
     if (!rows.length) return null;
     const done: DistillResult = { events: 0, facts: 0 };
+    const pass: Run = { userId, lease, worked: false, failures: 0, suspects: new Map() };
     try {
       for (let i = 0; i < MAX_BATCHES; i++) {
-        if (await this.overLimit(userId)) throw new Error('The monthly model limit is used up. New turns are kept and searchable, and will be distilled next month or when the limit is raised.');
         const muted = (await this.db.admin.query<{ id: string }>('select id::text from clients where user_id = $1 and muted_at is not null', [userId])).rows.map((r) => r.id);
-        const batch = await this.db.asUser(userId, (sql) => this.next(sql, userId, muted));
+        const batch = await this.db.asUser(userId, (sql) => this.next(sql, userId, muted, [...pass.suspects.keys()]));
         if (!batch) break;
-        const r = await this.distil(userId, lease, batch);
+        if (await this.overLimit(userId)) throw new Error('The monthly model limit is used up. New turns are kept and searchable, and will be distilled next month or when the limit is raised.');
+        const r = await this.distil(pass, batch);
         done.events += r.events;
         done.facts += r.facts;
+      }
+      if (pass.suspects.size) {
+        if (!pass.worked) throw pass.lastError!;
+        await this.db.asUser(userId, (sql) => sql.query(
+          'update events set distilled_at = now() where user_id = $1 and distilled_at is null and (id, text_hash) in (select * from unnest($2::text[], $3::text[]))', [userId, [...pass.suspects.keys()], [...pass.suspects.values()]]));
+        done.events += pass.suspects.size;
       }
       await this.db.admin.query(`update distilling set lease_until = null, failures = 0, retry_at = null, last_error = null where user_id = $1 and lease = $2`, [userId, lease]);
     } catch (e) {
@@ -145,13 +160,13 @@ export class DistillWorker {
   }
 
   /** The oldest pending turns of one space, with the known facts they might touch. Spaces are never mixed. */
-  private async next(sql: Sql, userId: string, muted: string[]): Promise<Batch | null> {
+  private async next(sql: Sql, userId: string, muted: string[], skip: string[]): Promise<Batch | null> {
     const first = (await sql.query<{ space: string }>(
-      `select space from (select space, received_at as at from events e where user_id = $1 and distilled_at is null and ${heard('e', 2)}
-         union all select space, created_at from facts f where user_id = $1 and reviewed_at is null and status = 'active' and ${heard('f', 2)}) p order by at limit 1`, [userId, muted])).rows[0];
+      `select space from (select space, received_at as at from events e where user_id = $1 and distilled_at is null and id <> all($3::text[]) and ${heard('e', 2)}
+         union all select space, created_at from facts f where user_id = $1 and reviewed_at is null and status = 'active' and ${heard('f', 2)}) p order by at limit 1`, [userId, muted, skip])).rows[0];
     if (!first) return null;
     const rows = (await sql.query<EventRow & { text_hash: string }>(
-      `select ${EVENT_COLUMNS}, e.text_hash from events e where e.user_id = $1 and e.space = $2 and e.distilled_at is null and ${heard('e', 3)} order by e.at, e.id limit ${BATCH_TURNS}`, [userId, first.space, muted])).rows;
+      `select ${EVENT_COLUMNS}, e.text_hash from events e where e.user_id = $1 and e.space = $2 and e.distilled_at is null and e.id <> all($4::text[]) and ${heard('e', 3)} order by e.at, e.id limit ${BATCH_TURNS}`, [userId, first.space, muted, skip])).rows;
     const events: Batch['events'] = [];
     let tokens = 0;
     for (const e of rows) {
@@ -170,7 +185,8 @@ export class DistillWorker {
     return { space: first.space, events, known: known.sort((a, b) => a.since.getTime() - b.since.getTime()) };
   }
 
-  private async distil(userId: string, lease: string, batch: Batch): Promise<DistillResult> {
+  private async distil(pass: Run, batch: Batch): Promise<DistillResult> {
+    const { userId, lease } = pass;
     // Nothing new to read and at most one fact: there is nothing to compare.
     if (!batch.events.length && batch.known.length < 2) return this.save(userId, lease, batch, { facts: [], outdated: [] });
     const user = [
@@ -184,16 +200,26 @@ export class DistillWorker {
       const parsed = Answer.safeParse(c.json);
       if (!parsed.success) throw new UnusableAnswer('The answer did not have the agreed shape.', c);
       await this.spent(userId, c);
+      pass.worked = true;
       await this.db.admin.query(`update distilling set lease_until = now() + make_interval(secs => $3) where user_id = $1 and lease = $2`, [userId, lease, LEASE_SECONDS]);
       return await this.save(userId, lease, batch, parsed.data);
     } catch (e) {
-      if (!(e instanceof UnusableAnswer)) throw e;
-      await this.spent(userId, e);
-      // Usually one turn is the cause. Halve until it is alone, then let it go: it stays searchable.
-      if (batch.events.length <= 1) return this.save(userId, lease, batch, { facts: [], outdated: [] });
+      if (!(e instanceof UnusableAnswer || e instanceof RejectedInput)) throw e;
+      if (e instanceof UnusableAnswer) await this.spent(userId, e);
+      pass.lastError = e;
+      if (!pass.worked && ++pass.failures >= GIVE_UP_AFTER) throw e;
+      if (!batch.events.length) {
+        if (!pass.worked) throw e;
+        return this.save(userId, lease, batch, { facts: [], outdated: [] });
+      }
+      // Usually one turn is the cause. Halve until it is alone, and set it aside.
+      if (batch.events.length === 1) {
+        pass.suspects.set(batch.events[0]!.id, batch.events[0]!.text_hash);
+        return { events: 0, facts: 0 };
+      }
       const half = Math.ceil(batch.events.length / 2);
-      const a = await this.distil(userId, lease, { ...batch, events: batch.events.slice(0, half) });
-      const b = await this.distil(userId, lease, { ...batch, events: batch.events.slice(half) });
+      const a = await this.distil(pass, { ...batch, events: batch.events.slice(0, half) });
+      const b = await this.distil(pass, { ...batch, events: batch.events.slice(half) });
       return { events: a.events + b.events, facts: a.facts + b.facts };
     }
   }
@@ -219,6 +245,9 @@ export class DistillWorker {
         const text = f.text.replace(/\s+/g, ' ').trim();
         // A fact that names no turn cannot be checked, corrected or erased with its source.
         if (!sources.length || !text || text.length > MAX_FACT_CHARS) continue;
+        // The user erased it or had it forgotten. Reading the same turns again does not change that.
+        const gone = await sql.query(`select 1 from facts where user_id = $1 and space = $2 and status = 'archived' and 'fact:' || text_hash = $3`, [userId, batch.space, factKey(text)]);
+        if (gone.count || await wasErased(sql, userId, text)) continue;
         const projects = new Set(sources.map((e) => e.project));
         const latest = sources.reduce((a, b) => (a.at > b.at ? a : b));
         const since = f.since && !Number.isNaN(Date.parse(f.since)) ? new Date(f.since) : latest.at;

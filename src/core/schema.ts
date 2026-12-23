@@ -9,7 +9,7 @@
 
 /**
  * With row-level security on, Postgres refuses to use a full-text index, since the match operator
- * is not "leakproof". So the index is reached only through these two small functions, which run as
+ * is not "leakproof". So the index is reached only through these three small functions, which run as
  * the owner and apply the user filter themselves. They also count only what the caller may see, or the
  * counts would give away words from other spaces. Keep them this short: they are the one place that
  * steps around row-level security.
@@ -21,12 +21,16 @@ language sql stable security definer set search_path from current as $$
     select 1 from ${table} t where t.terms @@ quote_literal(w)::tsquery and (spaces is null or t.space = any(spaces)) and (t.client_id is null or t.client_id::text <> all(muted))
       and t.user_id = nullif(current_setting('app.user_id', true), '')::uuid limit cap) hits)
   from unnest(words) w $$;
+create function ${table}_recent(query tsquery, cap int, spaces text[], muted text[]) returns setof text
+language sql stable security definer set search_path from current as $$
+  select t.id from ${table} t where t.terms @@ query and (spaces is null or t.space = any(spaces)) and (t.client_id is null or t.client_id::text <> all(muted))
+    and t.user_id = nullif(current_setting('app.user_id', true), '')::uuid order by t.${table === 'events' ? 'at' : 'since'} desc limit cap $$;
 create function ${table}_matching(query tsquery, cap int, spaces text[], muted text[]) returns setof text
 language sql stable security definer set search_path from current as $$
   select t.id from ${table} t where t.terms @@ query and (spaces is null or t.space = any(spaces)) and (t.client_id is null or t.client_id::text <> all(muted))
     and t.user_id = nullif(current_setting('app.user_id', true), '')::uuid limit cap $$;
-revoke all on function ${table}_frequency(text[], int, text[], text[]), ${table}_matching(tsquery, int, text[], text[]) from public;
-grant execute on function ${table}_frequency(text[], int, text[], text[]), ${table}_matching(tsquery, int, text[], text[]) to agent_memory_app;
+revoke all on function ${table}_frequency(text[], int, text[], text[]), ${table}_matching(tsquery, int, text[], text[]), ${table}_recent(tsquery, int, text[], text[]) from public;
+grant execute on function ${table}_frequency(text[], int, text[], text[]), ${table}_matching(tsquery, int, text[], text[]), ${table}_recent(tsquery, int, text[], text[]) to agent_memory_app;
 `;
 
 const MEMORY_TABLES = ['events', 'facts', 'fact_sources', 'tombstones', 'audit', 'model_usage'];
@@ -35,6 +39,7 @@ export const MIGRATIONS: string[] = [`
 create extension if not exists vector;
 do $$ begin
   if not exists (select 1 from pg_roles where rolname = 'agent_memory_app') then create role agent_memory_app nologin; end if;
+exception when duplicate_object or unique_violation then null; -- Roles are shared by a whole cluster, and another database there got to it first.
 end $$;
 do $$ begin execute format('grant agent_memory_app to %I', current_user); end $$;
 

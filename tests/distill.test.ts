@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { UnusableAnswer } from '../src/core/models.js';
+import { RejectedInput, UnusableAnswer } from '../src/core/models.js';
 import { fact, openTest, scripted } from './helpers.js';
 
 // One database for the file; each test has its own person and its own scripted model.
@@ -105,8 +105,46 @@ describe('distilling', () => {
   it('counts refused calls against the limit', async () => {
     const { t, p, agent } = await start(new UnusableAnswer('refused', { inputTokens: 700, outputTokens: 5 }));
     await agent.memory.ingest([turn(1, 'one')]);
-    await t.service.distil(p.userId);
+    await expect(t.service.distil(p.userId)).rejects.toThrow('refused');
     expect((await t.service.stats(p.userId)).llm).toMatchObject({ monthCalls: 1, monthInputTokens: 700 });
+  });
+
+  it('never writes off turns because of a model that does not work', async () => {
+    const { t, p, model, agent } = await start(...Array.from({ length: 200 }, () => new UnusableAnswer('Please sign in')));
+    await agent.memory.ingest(Array.from({ length: 60 }, (_, i) => turn(i, `message ${i}`)));
+    await expect(t.service.distil(p.userId)).rejects.toThrow('Please sign in');
+    expect(model.prompts.length).toBeLessThanOrEqual(10);
+    expect(await t.service.stats(p.userId)).toMatchObject({ pending: 60, llm: { lastError: 'Please sign in' } });
+  });
+
+  it.each([['refuses to answer', new UnusableAnswer('no')], ['rejects as input', new RejectedInput('answered 400')]])('goes on without a turn the model %s', async (_, error) => {
+    const poison = (prompt: string) => { if (prompt.includes('POISON')) throw error; return { facts: [fact(`Saw ${prompt.match(/message \d+/)![0]}`, [1])] }; };
+    const { t, p, agent } = await start(...Array.from({ length: 50 }, () => poison));
+    await agent.memory.ingest([turn(0, 'POISON'), ...Array.from({ length: 9 }, (_, i) => turn(i + 1, `message ${i + 1}`))]);
+    await t.service.distil(p.userId);
+    expect(await t.service.stats(p.userId)).toMatchObject({ pending: 0, llm: { lastError: null } });
+    expect((await p.owner.facts()).total).toBeGreaterThan(0);
+  });
+
+  it('leaves one of two facts standing when the model says each outdates the other', async () => {
+    const { t, p } = await start({ outdated: [{ old: 1, by: 2 }, { old: 2, by: 1 }] });
+    const since = new Date('2026-01-01');
+    await p.owner.remember({ text: 'Ships in March', since });
+    await p.owner.remember({ text: 'Ships in April', since });
+    await t.service.distil(p.userId);
+    expect((await p.owner.facts({ status: 'active' })).total).toBe(1);
+  });
+
+  it('does not bring back what the user had forgotten or erased', async () => {
+    const { t, p, agent } = await start({ facts: [fact('Has a cat', [1]), fact('Has a dog', [1])] }, { facts: [fact('Has a cat', [1]), fact('Has a dog', [1])] });
+    await agent.memory.ingest([turn(1, 'my cat and dog')]);
+    await t.service.distil(p.userId);
+    const [cat, dog] = await Promise.all(['cat', 'dog'].map(async (q) => (await p.owner.facts({ q })).facts[0]!));
+    await p.owner.archive(cat!.id);
+    await p.owner.eraseFact(dog!.id, false);
+    await agent.memory.ingest([turn(2, 'the cat and dog again')]);
+    await t.service.distil(p.userId);
+    expect((await p.owner.facts({ status: 'active' })).total).toBe(0);
   });
 
   it('ignores facts that name no turn, and trusts the agent\'s own claims less', async () => {

@@ -84,6 +84,23 @@ export const FactInput = z.object({
 });
 export type FactInput = z.input<typeof FactInput>;
 
+/** One line of our own export. Unlike other imports it is put back as it was, trust and history included. */
+const RecordId = z.string().regex(/^[ef]_[a-z0-9]{6,40}$/);
+const Trust = z.enum(['external', 'agent', 'user', 'confirmed']);
+export const SavedRecord = z.discriminatedUnion('type', [
+  z.object({
+    type: z.literal('event'), id: RecordId, space: SpaceName, project: Project.nullable(), platform: Id, session: Id, turn: Id, at: z.coerce.date(),
+    trust: Trust, user: z.string(), assistant: z.string(), distilled: z.boolean(), sealed: z.boolean(),
+  }),
+  z.object({
+    type: z.literal('fact'), id: RecordId, text: z.string().transform(line).pipe(z.string().min(1).max(MAX_FACT_CHARS)), kind: FactKind, status: FactStatus, space: SpaceName,
+    project: Project.nullable(), trust: Trust, platform: Id, since: z.coerce.date(), until: z.coerce.date().nullable(), replacedBy: RecordId.nullable(), disputes: RecordId.nullable(),
+    createdAt: z.coerce.date(), sources: z.array(RecordId).max(10_000), model: z.string().max(200).nullable(), reviewed: z.boolean(),
+  }),
+  z.object({ type: z.literal('erased'), key: z.string().min(1).max(1000), hash: z.string().max(100).nullable(), at: z.coerce.date().nullable() }),
+]);
+export type SavedRecord = z.input<typeof SavedRecord>;
+
 export interface Fact {
   id: string;
   text: string;

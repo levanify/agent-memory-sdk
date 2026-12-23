@@ -49,11 +49,11 @@ export async function search({ query: q, userId, view, embedder, run }: Args): P
   if (!asked.length && !vector) return [];
 
   return run(async (sql) => {
-    const { rows: [size] } = await sql.query<{ n: number; events: number; facts: number }>(
+    const size = await sizes(userId, view, async () => (await sql.query<Size>(
       `select e.n + f.n as n, e.len as events, f.len as facts from
         (select count(*)::int as n, coalesce(avg(length), 1)::float as len from events t where user_id = $1 and ${visible('t', 2, 3)}) e,
-        (select count(*)::int as n, coalesce(avg(length), 1)::float as len from facts t where user_id = $1 and status = 'active' and ${visible('t', 2, 3)}) f`, [userId, view.spaces, view.muted]);
-    const total = size!.n;
+        (select count(*)::int as n, coalesce(avg(length), 1)::float as len from facts t where user_id = $1 and status = 'active' and ${visible('t', 2, 3)}) f`, [userId, view.spaces, view.muted])).rows[0]!);
+    const total = size.n;
     if (!total) return [];
 
     // How many rows hold each word. Rare words carry the meaning; "the usual words" select nothing.
@@ -85,8 +85,9 @@ export async function search({ query: q, userId, view, embedder, run }: Args): P
         if (picking.length && reach > CANDIDATES) break;
         picking.push(w);
       }
-      // Every word is common: only rows holding all of the rarest few are worth reading.
-      const tsquery = picking.length === 1 && frequency.get(picking[0]!)! >= COMMON ? known.slice(0, 4).map(quote).join(' & ') : picking.map(quote).join(' | ');
+      // Every word is common: read the rows that hold all of the rarest few, and the newest that hold any.
+      const common = picking.length === 1 && frequency.get(picking[0]!)! >= COMMON;
+      const all = (common ? known.slice(0, 4) : picking).map(quote);
       const keyed = known.map((w) => `${prefix}:${w}`);
       const { rows } = await sql.query<Candidate & { words: string[]; counts: number[]; length: number }>(
         ['events', 'facts'].map((table) => `
@@ -94,13 +95,14 @@ export async function search({ query: q, userId, view, embedder, run }: Args): P
                  hit.words, hit.counts
             from ${table} t cross join lateral (
               select array_agg(lexeme) as words, array_agg(cardinality(positions)) as counts from unnest(t.terms) where lexeme = any($5::text[])) hit
-           where t.user_id = $1 and t.id in (select ${table}_matching($4::tsquery, ${CANDIDATES * 2}, $2::text[], $3::text[]))
+           where t.user_id = $1 and t.id in (select ${table}_matching($4::tsquery, ${CANDIDATES * 2}, $2::text[], $3::text[])
+                 ${common ? `union select ${table}_recent($7::tsquery, ${CANDIDATES}, $2::text[], $3::text[])` : ''})
              and ${visible('t', 2, 3)}
              and ${table === 'events' ? '($6::text is null or t.session <> $6)' : `t.status = 'active'`}`).join(' union all '),
-        [userId, view.spaces, view.muted, tsquery, keyed, q.session ?? null]);
+        [userId, view.spaces, view.muted, all.join(common ? ' & ' : ' | '), keyed, q.session ?? null, ...(common ? [all.join(' | ')] : [])]);
       return rows.map((r) => {
         candidates.set(r.id, r);
-        const average = r.kind === 'event' ? size!.events : size!.facts;
+        const average = r.kind === 'event' ? size.events : size.facts;
         const matched = r.words.map((w) => w.slice(prefix.length + 1));
         const score = matched.reduce((sum, w, i) => {
           const tf = r.counts[i]!;
@@ -181,6 +183,19 @@ export async function search({ query: q, userId, view, embedder, run }: Args): P
       return out;
     }
   });
+}
+
+interface Size { n: number; events: number; facts: number }
+const counted = new Map<string, { size: Size; until: number }>();
+/** How much there is only weighs words, so for a long history a count a minute old will do. */
+async function sizes(userId: string, view: Args['view'], count: () => Promise<Size>): Promise<Size> {
+  const key = JSON.stringify([userId, view.spaces, view.muted]);
+  const kept = counted.get(key);
+  if (kept && kept.until > Date.now()) return kept.size;
+  const size = await count();
+  if (counted.size > 5000) counted.clear();
+  if (size.n > 5000) counted.set(key, { size, until: Date.now() + 60_000 });
+  return size;
 }
 
 const eventText = (e: EventRow): string => [e.user_text && `User: ${e.user_text}`, e.assistant_text && `Agent: ${e.assistant_text}`].filter(Boolean).join('\n');

@@ -3,6 +3,7 @@
  * this process with files in a folder. The SQL is the same for both.
  */
 import { mkdir } from 'node:fs/promises';
+import { lock, lockFile } from './lock.js';
 import { MIGRATIONS } from './schema.js';
 
 export interface Rows<T> { rows: T[]; count: number }
@@ -59,6 +60,8 @@ async function server(url: string): Promise<Driver> {
   const pool = new pg.Pool({ connectionString: url, max: Number(process.env.AGENT_MEMORY_DB_POOL ?? 10) });
   // An idle connection dropped by the server must not take the process down; the pool replaces it.
   pool.on('error', () => {});
+  // The same for one in use: its query fails, and that is where the error is handled.
+  pool.on('connect', (c) => { c.on('error', () => {}); });
   const over = (c: { query(t: string, p?: unknown[]): Promise<{ rows: unknown[]; rowCount: number | null }> }) => ({
     query: async <T>(text: string, params?: unknown[]) => {
       const r = await c.query(text, params);
@@ -89,8 +92,12 @@ async function server(url: string): Promise<Driver> {
 
 async function embedded(path: string): Promise<Driver> {
   const [{ PGlite }, { vector }] = await Promise.all([import('@electric-sql/pglite'), import('@electric-sql/pglite-pgvector')]);
-  if (path !== 'memory:') await mkdir(path, { recursive: true, mode: 0o700 });
-  const db = await PGlite.create({ ...(path === 'memory:' ? {} : { dataDir: path }), extensions: { vector } });
+  let unlock = () => {};
+  if (path !== 'memory:') {
+    await mkdir(path, { recursive: true, mode: 0o700 });
+    unlock = lock(lockFile(path));
+  }
+  const db = await PGlite.create({ ...(path === 'memory:' ? {} : { dataDir: path }), extensions: { vector } }).catch((e) => { unlock(); throw e; });
   const over = (c: { query: typeof db.query; exec: typeof db.exec }) => ({
     query: async <T>(text: string, params?: unknown[]) => {
       const r = await c.query<T>(text, params);
@@ -99,5 +106,5 @@ async function embedded(path: string): Promise<Driver> {
     },
     exec: async (sql: string) => { await c.exec(sql); },
   });
-  return { ...over(db as never), tx: (run) => db.transaction((c) => run(over(c as never))) as never, close: () => db.close() };
+  return { ...over(db as never), tx: (run) => db.transaction((c) => run(over(c as never))) as never, close: () => db.close().finally(unlock) };
 }

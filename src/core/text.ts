@@ -86,7 +86,7 @@ export interface Token { word: string; start: number; end: number }
  * English is stemmed. Languages written without spaces become overlapping pairs of characters.
  * Identifiers match whole and by part: `parseConfigFile` is found by "config".
  */
-export function tokenize(text: string, max = 6000): Token[] {
+export function tokenize(text: string, max = 20_000): Token[] {
   const out: Token[] = [];
   const push = (raw: string, start: number, end: number) => {
     const word = raw.normalize('NFKC').toLowerCase();
