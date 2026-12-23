@@ -1,0 +1,7 @@
+# Notes on third-party private code. Never commit.
+private/
+.DS_Store
+node_modules/
+.env*
+dist/
+coverage/

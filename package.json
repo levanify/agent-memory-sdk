@@ -1,0 +1,54 @@
+{
+  "name": "agent-memory-sdk",
+  "version": "0.1.0",
+  "private": true,
+  "description": "One memory you own, shared by every AI agent you use. Self-hosted or managed, from the same code.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "bin": {
+    "agent-memory": "dist/cli.js"
+  },
+  "exports": {
+    ".": "./dist/client/index.js",
+    "./client": "./dist/client/index.js",
+    "./server": "./dist/server/index.js",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "web",
+    "!web/dev",
+    "skills",
+    "plugins"
+  ],
+  "scripts": {
+    "build": "tsc",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "dev": "tsx src/cli.ts serve",
+    "prepare": "tsc"
+  },
+  "engines": {
+    "node": ">=22.12"
+  },
+  "dependencies": {
+    "@electric-sql/pglite": "^0.6.4",
+    "@electric-sql/pglite-pgvector": "^0.2.0",
+    "@hono/node-server": "^2.1.13",
+    "@modelcontextprotocol/server": "^2.6.0",
+    "hono": "^5.0.5",
+    "jose": "^6.3.1",
+    "pg": "^8.23.1",
+    "stemmer": "^2.0.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/client": "^2.6.0",
+    "@types/node": "^26.6.12",
+    "@types/pg": "^8.23.1",
+    "tsx": "^4.23.16",
+    "typescript": "^7.1.2",
+    "vitest": "^5.1.2"
+  },
+  "packageManager": "pnpm@10.34.10"
+}
