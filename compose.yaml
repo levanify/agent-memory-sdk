@@ -1,0 +1,27 @@
+# The whole service on one machine. Put a proxy with TLS in front of it before others can reach it.
+#   POSTGRES_PASSWORD=$(openssl rand -hex 24) docker compose up -d     (keep the password, in .env for example)
+#   docker compose exec server agent-memory user add "Your name"
+services:
+  server:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      db: { condition: service_healthy }
+    ports: ["127.0.0.1:${PORT:-7490}:7490"]
+    environment:
+      AGENT_MEMORY_DATABASE_URL: postgres://postgres:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD, for example in .env}@db:5432/postgres
+      AGENT_MEMORY_ORIGIN: ${AGENT_MEMORY_ORIGIN:-http://127.0.0.1:7490}
+    # Everything else from docs/self-hosting.md goes in .env as it is.
+    env_file: [{ path: .env, required: false }]
+  db:
+    image: pgvector/pgvector:pg18
+    restart: unless-stopped
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes: ["db:/var/lib/postgresql"]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres", "-h", "127.0.0.1"]
+      interval: 3s
+      retries: 20
+volumes:
+  db:
