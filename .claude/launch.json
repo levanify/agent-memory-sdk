@@ -1,0 +1,6 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    { "name": "dashboard-mock", "runtimeExecutable": "node", "runtimeArgs": ["web/dev/mock-server.mjs"], "port": 7497 }
+  ]
+}
