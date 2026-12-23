@@ -1,11 +1,11 @@
 #!/usr/bin/env node
 /** The command line. Everything here goes through the HTTP API, except running the server and managing its users. */
 import { createWriteStream } from 'node:fs';
-import { readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { Writable } from 'node:stream';
+import { text } from 'node:stream/consumers';
 import { spawn } from 'node:child_process';
 import { parseArgs } from 'node:util';
 
@@ -264,7 +264,7 @@ const ownerKey = (config: { ownerKey?: string }): string => need(env.AGENT_MEMOR
 
 /** Reads a secret without showing it. */
 async function ask(prompt: string): Promise<string> {
-  if (!process.stdin.isTTY) return readFile('/dev/stdin', 'utf8');
+  if (!process.stdin.isTTY) return text(process.stdin);
   process.stderr.write(prompt);
   const rl = createInterface({ input: process.stdin, output: new Writable({ write: (_c, _e, done) => done() }), terminal: true });
   const answer = await rl.question('');
