@@ -1,0 +1,18 @@
+# A tag such as v0.1.0 becomes a release with the built package, which is what the README installs.
+name: release
+on:
+  push: { tags: ['v*'] }
+permissions: { contents: write }
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: corepack enable
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: pnpm }
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - run: test "v$(node -p 'require("./package.json").version')" = "$GITHUB_REF_NAME"
+      - run: npm pack && mv agent-memory-sdk-*.tgz agent-memory-sdk.tgz
+      - run: gh release create "$GITHUB_REF_NAME" agent-memory-sdk.tgz --title "$GITHUB_REF_NAME" --generate-notes
+        env: { GH_TOKEN: '${{ github.token }}' }

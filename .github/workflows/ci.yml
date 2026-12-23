@@ -9,10 +9,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        database: [embedded, server]
+        database: [embedded, pg16, pg18]
     services:
       postgres:
-        image: pgvector/pgvector:pg18
+        image: pgvector/pgvector:${{ matrix.database == 'pg16' && 'pg16' || 'pg18' }}
         env: { POSTGRES_PASSWORD: test }
         ports: ["5432:5432"]
         options: --health-cmd "pg_isready -U postgres" --health-interval 3s --health-retries 20
@@ -25,7 +25,7 @@ jobs:
       - run: pnpm run build
       - run: pnpm test
         env:
-          TEST_DATABASE_URL: ${{ matrix.database == 'server' && 'postgres://postgres:test@localhost:5432/postgres' || '' }}
+          TEST_DATABASE_URL: ${{ matrix.database != 'embedded' && 'postgres://postgres:test@localhost:5432/postgres' || '' }}
   image:
     runs-on: ubuntu-latest
     steps:

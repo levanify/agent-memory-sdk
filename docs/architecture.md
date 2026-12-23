@@ -1,0 +1,76 @@
+# Architecture
+
+One Node process and one Postgres. On a laptop the Postgres is embedded ([PGlite](https://pglite.dev)), its files are in `~/.agent-memory/data`, and a lock beside them lets only one process open it. The SQL is the same.
+
+```
+src/types.ts      the contract every part shares
+src/core/         storing, searching, distilling, accounts. No HTTP.
+src/server/       HTTP, MCP and OAuth. No rules about memory.
+src/adapters/     what is installed into each agent, and the hook it runs
+src/client/       library for your own agent
+src/importers/    readers for old histories
+web/              the dashboard: plain files, no build step
+```
+
+## Two kinds of record
+
+**Event**: one finished turn, word for word, as a platform reported it. **Fact**: one short sentence worth carrying forward, said outright or distilled from events, with links to them.
+
+Everything an agent sees is computed from these two. If distilling improves one day, it can be run again over the same events.
+
+## Writing
+
+A hook writes the finished turn to a small queue on disk and sends it. The server removes known kinds of secrets and anything it injected itself, then stores the turn under the key platform + session + turn. Sending it twice, by the same or another route, stores it once. If the agent resumed and reports the turn again with more, the new part is added. No model is involved, and the turn can be found as soon as the call returns.
+
+## Search
+
+Words are split in one place for storing and asking: English is stemmed, `parseConfigFile` is also found by "config", and languages without spaces are split into pairs of characters. Each word is stored with a short prefix per user in one shared index, so a search never walks through other people's rows.
+
+The rarest words of the question choose the candidates, and BM25 ranks them. If every word is common, the candidates are the turns that hold the rarest few together, and the newest that hold any. With an embedding model set, an exact scan of the user's vectors is merged in by rank. There is no approximate vector index: one person has thousands of rows, not billions, and shared approximate indexes lose results for small users.
+
+Two modes. `search` returns the best there is. `auto`, which hooks call before every prompt, returns something only if one record holds a rare word and half the weight of what was asked. Usually it returns nothing.
+
+## The brief
+
+Facts and recent conversation titles, picked by fixed rules within a token budget: preferences, who the user is, this project, other work. No model writes it, so it cannot drift, and equal facts give equal text, which keeps prompt caches valid.
+
+## Distilling
+
+Optional. A user's pending turns are due when there are about 20,000 tokens, or 2,000 and an hour of quiet, or after a day. A worker takes a lease and reads up to 12,000 tokens at a time from one space, next to the known facts they may touch. The answer is new facts, which old ones they replace, and contradictions.
+
+- What is pending is a column on the turn, not a queue. A crash or a bad answer loses nothing.
+- If the model refuses a batch, it is halved until the one bad turn is alone. That turn is given up, and stays searchable, only if the model handled others in the same run. A model that is signed out or misconfigured gives up nothing.
+- Facts and "this was read" are saved in one transaction. If the user erased something meanwhile, the answer is dropped.
+- Failures wait longer each time, up to a day.
+
+## Trust
+
+| | |
+|---|---|
+| confirmed | the user said or confirmed it in the dashboard or CLI |
+| user | the user typed it, reported by a hook on their machine |
+| agent | an agent's own words, and all imports |
+| external | the turn read web pages, mail or other tools' output |
+
+The server assigns this from the channel, never from the text. A distilled fact takes the lowest trust of its turns, and counts as the user's only if the model can quote the user's words and the server finds that quote in what the user typed. For a turn that read outside content, the distiller never sees the agent's half.
+
+A fact can replace only facts of equal or lower trust. Otherwise it is marked disputed, shown to no agent, and waits for the user.
+
+This limits poisoning. It does not end it. See [SECURITY.md](../SECURITY.md).
+
+## Keeping people apart
+
+Every memory table has `user_id` first in its key and row-level security. Requests run as a role with no other rights, so a query that forgets its filter returns nothing. Postgres will not use a text index under row-level security, so three short functions per table step around it and apply the filter themselves.
+
+Within one person, each connection writes to one **space** and reads the spaces it was granted. Projects only affect ranking.
+
+## Erasing
+
+Erasing a turn removes it, every fact resting on it, and those facts' vectors and history. Facts that also rested on other turns can be written again from those. A key and a hash without content remain, so a late retry or an import cannot bring it back. The receipt names the connections that may already have read it, because what an agent has seen cannot be recalled. Backups keep their copy until they expire.
+
+## Left out on purpose
+
+- **A graph database.** Published tests show little gain over flat search for this use, and it is a second system to run.
+- **A model call per message, or a wiki rewritten by a model.** Ten to twenty times the cost, and each rewrite loses something.
+- **Syncing with the memory inside ChatGPT or Claude.** No vendor offers an interface for it.
+- **Shared team memory.** It needs rules about who may teach whom what. Not in this version.
