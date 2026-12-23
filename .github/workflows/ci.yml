@@ -30,4 +30,17 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: docker build .
+      # The steps of docs/self-hosting.md, a restart included.
+      - run: |
+          echo "POSTGRES_PASSWORD=$(openssl rand -hex 24)" > .env
+          docker compose up -d --build --wait
+          key=$(docker compose exec -T server agent-memory user add "Test" | grep -o 'am_owner_[^ ]*')
+          echo "::add-mask::$key"
+          memory() { docker compose exec -T -e AGENT_MEMORY_OWNER_KEY="$key" -e AGENT_MEMORY_HOME=/tmp/m server agent-memory "$@"; }
+          memory login http://127.0.0.1:7490
+          memory remember "Uses metric units"
+          docker compose restart server
+          docker compose up -d --wait
+          memory recall metric | tee /dev/stderr | grep -q "Uses metric units"
+      - if: failure()
+        run: docker compose logs
