@@ -36,7 +36,7 @@ export async function settings(page) {
         row('Tokens out', formatNumber(llm.monthOutputTokens)),
         usage.limit === null && row('Limit', 'None set'),
         row('Model', llm.model ?? 'None'),
-        row('Search model', stats.embeddings.model ?? 'None, matching by words only'))),
+        row('Search by meaning', stats.embeddings.model.startsWith('builtin/') ? 'Built in' : stats.embeddings.model))),
     h('section', null, h('h2', null, 'What is stored'),
       h('dl', { class: 'figures' },
         row('Remembered', formatNumber(stats.facts.active), '#/memory'),

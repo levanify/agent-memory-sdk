@@ -330,6 +330,15 @@ describe('found in review', () => {
     await expect(c.memory.restore(lines as never)).rejects.toThrow(/Only the user/);
   });
 
+  it('shows what the user said, however much the agent wrote about it', async () => {
+    const p = await t.person();
+    const a = await p.connect('codex');
+    const said = 'By the way, I got my violin serviced last Thursday at the shop on Mill Lane, and it cost me 85 pounds.';
+    const reply = `${'The strings, the bridge and the pegs are checked. '.repeat(30)}What people pay to have a violin serviced differs by town.`;
+    await a.memory.ingest([turn(1, said, reply)]);
+    expect((await a.memory.recall({ query: 'how much did I pay to have my violin serviced?' })).text).toContain(said);
+  });
+
   it('makes the whole of a long text searchable, in languages without spaces too', async () => {
     const p = await t.person();
     const a = await p.connect('codex');
@@ -348,10 +357,10 @@ describe('spaces, muting and people', () => {
     await home.memory.ingest([turn(2, 'what is for dinner')]);
     expect((await home.memory.brief()).text).not.toContain('WORKSECRET');
     const a = await home.memory.remember({ text: 'The lynx report is due' });
-    await home.memory.remember({ text: 'The heron report is due' });
-    await work.memory.ingest(Array.from({ length: 5 }, (_, i) => turn(`w${i}`, `lynx number ${i}`)));
     const score = async (q: string) => (await home.memory.recall({ query: q })).items[0]!.score;
-    expect(await score('lynx')).toBeCloseTo(await score('heron'), 3);
+    const before = await score('lynx');
+    await work.memory.ingest(Array.from({ length: 5 }, (_, i) => turn(`w${i}`, `lynx number ${i}`)));
+    expect(await score('lynx')).toBeCloseTo(before, 3);
     const bad = await p.connect('cursor');
     const old = await bad.memory.remember({ text: 'MUTEDWORD plan' });
     await home.memory.remember({ text: 'The ibex plan', replaces: [old.id] });

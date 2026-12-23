@@ -199,7 +199,7 @@ function stats(w) {
   return {
     events: w.events.length, sessions: findSessions(w, {}).total, pending: w.pending.size,
     facts: { active: count('active'), superseded: count('superseded'), disputed: count('disputed'), archived: count('archived') },
-    platforms: [...platforms.values()].sort((a, b) => b.events - a.events), llm: w.llm, embeddings: { model: null },
+    platforms: [...platforms.values()].sort((a, b) => b.events - a.events), llm: w.llm, embeddings: { model: 'builtin/potion-base-8M' },
   };
 }
 

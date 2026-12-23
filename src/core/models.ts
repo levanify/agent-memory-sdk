@@ -1,9 +1,9 @@
 /**
- * The two optional models. Memory works without either: capture, keyword search, the brief and
- * explicit "remember" need no model at all.
+ * The two optional models. Memory works without either: capture, search, the brief and explicit
+ * "remember" call no model at all.
  *
  *   distiller  a small, cheap chat model that turns finished conversations into facts, in batches
- *   embedder   adds search by meaning to search by words
+ *   embedder   replaces the built-in search by meaning (core/meaning.ts), for languages other than English
  */
 import { spawn } from 'node:child_process';
 
@@ -15,7 +15,10 @@ export interface Distiller {
 }
 export interface Embedder {
   name: string;
-  embed(texts: string[]): Promise<number[][]>;
+  /** Null for a text it can make nothing of. */
+  embed(texts: string[]): Promise<(number[] | null)[]>;
+  /** Quick enough to run while a turn is being saved. */
+  instant?: boolean;
 }
 
 /** The model answered, but not usefully: refused, cut off or not JSON. Asking again the same way will not help. */

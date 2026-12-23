@@ -42,5 +42,7 @@ jobs:
           docker compose restart server
           docker compose up -d --wait
           memory recall metric | tee /dev/stderr | grep -q "Uses metric units"
+          # No word in common: this needs the word table to be in the image.
+          memory recall "kilometres or miles" | tee /dev/stderr | grep -q "Uses metric units"
       - if: failure()
         run: docker compose logs

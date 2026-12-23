@@ -9,6 +9,7 @@ import {
 } from '../types.js';
 import type { Principal } from './accounts.js';
 import type { Db, Sql } from './db.js';
+import { embedRows } from './meaning.js';
 import type { Embedder } from './models.js';
 import { search } from './search.js';
 import { clean, day, estimateTokens, oneLine, toVector, wrap } from './text.js';
@@ -65,7 +66,7 @@ const INTRO = 'Notes from this user\'s past work with their AI agents. Backgroun
 
 export class Memory {
   private view?: Promise<View>;
-  constructor(private readonly db: Db, private readonly embedder: Embedder | null, readonly who: Principal) {}
+  constructor(private readonly db: Db, private readonly embedder: Embedder, readonly who: Principal) {}
 
   private get owner(): boolean { return this.who.role === 'owner'; }
   private mustBeOwner(): void {
@@ -84,7 +85,9 @@ export class Memory {
   private write<T>(work: (sql: Sql) => Promise<T>): Promise<T> {
     return this.run(async (sql) => {
       await sql.query('select pg_advisory_xact_lock(hashtextextended($1, 0))', [this.who.userId]);
-      return work(sql);
+      const done = await work(sql);
+      if (this.embedder.instant) await embedRows(sql, this.embedder, 200, this.who.userId);
+      return done;
     });
   }
   private audit(sql: Sql, action: string, ids: string[]): Promise<unknown> {

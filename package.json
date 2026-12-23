@@ -19,7 +19,8 @@
     "web",
     "!web/dev",
     "skills",
-    "plugins"
+    "plugins",
+    "models"
   ],
   "scripts": {
     "build": "tsc",

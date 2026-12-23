@@ -1,0 +1,2 @@
+models/words.bin binary
+models/words.txt -diff linguist-generated

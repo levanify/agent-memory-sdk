@@ -26,9 +26,13 @@ A hook writes the finished turn to a small queue on disk and sends it. The serve
 
 Words are split in one place for storing and asking: English is stemmed, `parseConfigFile` is also found by "config", and languages without spaces are split into pairs of characters. Each word is stored with a short prefix per user in one shared index, so a search never walks through other people's rows.
 
-The rarest words of the question choose the candidates, and BM25 ranks them. If every word is common, the candidates are the turns that hold the rarest few together, and the newest that hold any. With an embedding model set, an exact scan of the user's vectors is merged in by rank. There is no approximate vector index: one person has thousands of rows, not billions, and shared approximate indexes lose results for small users.
+The rarest words of the question choose the candidates, along with the 100 records nearest in meaning and those from the days the question names ("last Tuesday", "two weeks ago", "in March"; English only). If every word is common, the candidates are the turns that hold the rarest few together, and the newest that hold any.
 
-Two modes. `search` returns the best there is. `auto`, which hooks call before every prompt, returns something only if one record holds a rare word and half the weight of what was asked. Usually it returns nothing.
+Each candidate gets one score. The first part is BM25 as a share of what a record holding every word asked would score, so words that nobody ever used count against a match. The second part is 0.75 times the similarity in meaning, where a turn's meaning is the user's words plus 0.4 of the reply. A turn from a day the question names gets 0.2 more. Recent records, the current project and facts get a little extra.
+
+Meaning comes from a [table of word vectors](../models/README.md) that ships with the package. It takes a tenth of a millisecond per turn and needs no network, so it always runs. It knows English; other languages go by words, unless an embedding model is set. There is no approximate vector index: one person has thousands of rows, not billions, and shared approximate indexes lose results for small users.
+
+Two modes. `search` returns the best there is. `auto`, which hooks call before every prompt, returns something only if words and meaning together reach 0.7, and nothing if more than 20 records do, because then it is routine work. Usually it returns nothing. How these numbers were chosen is in [evals](../evals/README.md).
 
 ## The brief
 

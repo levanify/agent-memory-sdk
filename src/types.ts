@@ -168,7 +168,7 @@ export const RecallQuery = z.object({
   session: Id.optional(),
   /** Ids already shown in this session. */
   exclude: z.array(Id).max(500).default([]),
-  limit: z.coerce.number().int().min(1).max(50).default(8),
+  limit: z.coerce.number().int().min(1).max(50).default(12),
   budget: z.coerce.number().int().min(50).max(16_000).default(1500),
 });
 export type RecallQuery = z.input<typeof RecallQuery>;
@@ -243,7 +243,7 @@ export interface Stats {
   /** Turns not yet distilled. They are already searchable. */
   pending: number;
   llm: { model: string | null; monthCalls: number; monthInputTokens: number; monthOutputTokens: number; monthTokenLimit: number | null; lastError: string | null };
-  embeddings: { model: string | null };
+  embeddings: { model: string };
 }
 
 /** An error the caller can act on. `code` maps to an HTTP status in one place (server/http.ts). */

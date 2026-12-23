@@ -50,7 +50,7 @@ We tested the container with Compose, and the database as an ordinary admin role
 | `AGENT_MEMORY_ORIGIN` | Public address, for example `https://memory.example.com`. |
 | `HOST`, `PORT` | Where to listen. The container uses `0.0.0.0` and `7490`. |
 | `AGENT_MEMORY_LLM` | Model for distilling: `anthropic/<model>`, `openai/<model>` or `command:<program>`. Unset: no distilling. |
-| `AGENT_MEMORY_EMBED` | `openai/<model>` for search by meaning. Unset: words only. |
+| `AGENT_MEMORY_EMBED` | `openai/<model>` replaces the built-in search by meaning, which knows English only. Every turn is then sent to that model. |
 | `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `OPENAI_BASE_URL` | For the above. `OPENAI_BASE_URL` points at any compatible server. `OPENAI_EMBED_BASE_URL` and `OPENAI_EMBED_API_KEY` override it for embeddings. |
 | `AGENT_MEMORY_MONTHLY_TOKENS` | Distilling limit per person per month. Default 5,000,000; `none` for no limit. |
 | `AGENT_MEMORY_DB_POOL` | Database connections per container. Default 10. |

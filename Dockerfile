@@ -15,6 +15,7 @@ COPY --from=build /app/dist ./dist
 COPY package.json LICENSE ./
 COPY web ./web
 COPY skills ./skills
+COPY models ./models
 RUN ln -s /app/dist/cli.js /usr/local/bin/agent-memory && chmod +x dist/cli.js
 USER node
 EXPOSE 7490
