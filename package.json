@@ -1,6 +1,6 @@
 {
   "name": "agent-memory-sdk",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "One memory you own, shared by every AI agent you use. Self-hosted or managed, from the same code.",
   "license": "Apache-2.0",
