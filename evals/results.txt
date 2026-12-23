@@ -1,29 +1,65 @@
-agent-memory 0.1.0, 24 December 2026: npx tsx evals/longmemeval.ts longmemeval_s_cleaned.json --at 6 --db postgres://...
+agent-memory 0.2.0, 24 December 2026: npx tsx evals/longmemeval.ts longmemeval_s_cleaned.json --at 8 --db postgres://...
+The laptop was busy with other work, so the times are only a rough guide.
 
-470 questions, 116726 turns, 288 s
+470 questions, 116726 turns, 764 s
 
 share of questions (%)              n    any@1  any@3  any@5 any@10    all@1  all@3  all@5 all@10
 
 agent-memory
-  all questions                  470     86.0   94.7   97.2   98.9     29.1   77.2   86.0   91.7
-  temporal-reasoning             127     81.9   92.1   95.3   97.6      9.4   70.9   78.7   86.6
-  multi-session                  121     86.0   95.9   97.5   99.2      0.0   53.7   71.9   83.5
-  knowledge-update                72     98.6  100.0  100.0  100.0      0.0   94.4   98.6   98.6
-  single-session-user             64     92.2   96.9   98.4  100.0     92.2   96.9   98.4  100.0
+  all questions                  470     90.9   96.6   98.1  100.0     31.1   83.0   88.9   95.7
+  used for tuning                246     92.3   97.6   98.4  100.0     33.7   86.2   89.0   95.9
+  never used for tuning          224     89.3   95.5   97.8  100.0     28.1   79.5   88.8   95.5
+  temporal-reasoning             127     85.0   96.1   97.6  100.0      9.4   76.4   81.1   88.2
+  multi-session                  121     94.2   98.3  100.0  100.0      0.0   66.9   82.6   95.9
+  knowledge-update                72     98.6  100.0  100.0  100.0      0.0   98.6   98.6  100.0
+  single-session-user             64     96.9   98.4   98.4  100.0     96.9   98.4   98.4  100.0
   single-session-assistant        56    100.0  100.0  100.0  100.0    100.0  100.0  100.0  100.0
-  single-session-preference       30     33.3   73.3   90.0   96.7     33.3   73.3   90.0   96.7
+  single-session-preference       30     53.3   73.3   83.3  100.0     53.3   73.3   83.3  100.0
 
 plain Postgres full text
-  all questions                  470     67.9   88.9   93.4   97.0     21.5   62.8   76.2   89.8
-  temporal-reasoning             127     66.1   84.3   89.0   95.3      5.5   48.0   59.8   81.9
-  multi-session                  121     68.6   92.6   97.5  100.0      0.0   43.0   66.1   86.8
+  all questions                  470     68.3   88.7   93.4   96.8     21.5   62.1   76.4   90.2
+  used for tuning                246     69.5   90.2   94.7   97.6     24.0   66.3   79.7   91.5
+  never used for tuning          224     67.0   87.1   92.0   96.0     18.8   57.6   72.8   88.8
+  temporal-reasoning             127     66.1   82.7   89.8   95.3      5.5   47.2   60.6   83.5
+  multi-session                  121     70.2   93.4   96.7   99.2      0.0   41.3   66.1   86.8
   knowledge-update                72     80.6   98.6  100.0  100.0      0.0   75.0   91.7   98.6
-  single-session-user             64     67.2   85.9   96.9  100.0     67.2   85.9   96.9  100.0
-  single-session-assistant        56     69.6   91.1   92.9   96.4     69.6   91.1   92.9   96.4
-  single-session-preference       30     40.0   73.3   73.3   80.0     40.0   73.3   73.3   80.0
+  single-session-user             64     67.2   87.5   96.9  100.0     67.2   87.5   96.9  100.0
+  single-session-assistant        56     71.4   91.1   92.9   96.4     71.4   91.1   92.9   96.4
+  single-session-preference       30     36.7   70.0   73.3   80.0     36.7   70.0   73.3   80.0
 
 unasked, as the hooks do before every prompt (at most 500 tokens):
-  question about this history: spoke up   55.7 %, with the right conversation   51.5 %
-  question about someone else's: spoke up   15.3 %, 296 tokens on average
+  a question about this history: brought up the right conversation   76.2 %
+  a question about someone else's: spoke up   14.0 %, 424 tokens on average
+  a long prompt from someone else's: spoke up    6.4 %
 
-recall latency ms: p50 70, p95 194; text returned: median 3790 tokens
+recall latency ms: p50 167, p95 619; text returned: median 3128 tokens
+
+
+npx tsx evals/answers.ts, 224 questions never used for tuning, answered by Claude Haiku 5.5 and graded by Claude Sonnet 5.6
+
+agent-memory 0.1.0
+all questions                 224   62.5 %
+multi-session                  64   40.6 %
+temporal-reasoning             62   64.5 %
+knowledge-update               33   78.8 %
+single-session-assistant       28   75.0 %
+single-session-user            23   87.0 %
+single-session-preference      14   50.0 %
+
+agent-memory 0.2.0
+all questions                 224   75.9 %
+multi-session                  64   64.1 %
+temporal-reasoning             62   75.8 %
+knowledge-update               33   87.9 %
+single-session-assistant       28   82.1 %
+single-session-user            23   87.0 %
+single-session-preference      14   71.4 %
+
+the right conversations in full (--answer all)
+all questions                 224   85.3 %
+multi-session                  64   79.7 %
+temporal-reasoning             62   88.7 %
+knowledge-update               33   87.9 %
+single-session-assistant       28   92.9 %
+single-session-user            23   87.0 %
+single-session-preference      14   71.4 %

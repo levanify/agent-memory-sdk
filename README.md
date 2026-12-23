@@ -58,7 +58,7 @@ agent-memory stop && agent-memory start --llm "command:claude -p --model haiku"
 ## How it works
 
 1. **Turns are the truth.** Each finished turn is stored word for word, once, with where it came from. No model runs, so saving costs nothing and loses nothing.
-2. **Search does the remembering.** Rare words count most, in any language, optionally joined by search by meaning.
+2. **Search does the remembering.** It goes by words in any language, by meaning in English and by dates such as "last Tuesday". All of it runs inside the server, without a model or a key.
 3. **Facts are a convenience.** When enough turns have gathered, one call to a small model reads them together and writes down the few facts worth keeping. Each fact is one dated sentence that links to its turns. A change closes the old fact and keeps it as history. No summary is ever rewritten from itself.
 4. **Agents see little.** A brief of about 700 tokens at the start, then a memory only when it clearly fits the prompt. If the server is slow or down, the agent carries on without it, and the turn is sent later.
 5. **Trust comes from the channel.** What you typed outranks what an agent wrote, which outranks what came from a web page. A weaker source cannot replace a stronger one. The conflict waits for you.
@@ -87,14 +87,25 @@ One stateless container and one Postgres with the `vector` extension. [docs/self
 
 ## What is proven and what is not
 
-**Search.** On all 470 answerable questions of [LongMemEval-S](https://github.com/xiaowu0162/LongMemEval), with keyword search alone and no model:
+**Answers.** On 224 questions of [LongMemEval-S](https://github.com/xiaowu0162/LongMemEval) that we never tuned on, each with about 50 past conversations, a small model (Claude Haiku 5.5) answered from one recall of about 1,460 tokens:
 
-| Right conversation found | in first place | in the top 3 | in the top 5 |
+| | Right answers |
+|---|---|
+| No memory (120 of the questions) | 1.7% |
+| agent-memory 0.1.0 | 62.5% |
+| **agent-memory 0.2.0** | **75.9%** |
+| Given exactly the right conversations in full | 85.3% |
+
+**Search.** On all 470 questions, with no model and no key. The other rows also call no paid model:
+
+| Right conversation found | in first place | in the top 5 | all of them in the top 5 |
 |---|---|---|---|
-| agent-memory | 86.0% | 94.7% | 97.2% |
-| Plain Postgres full-text search | 67.9% | 88.9% | 93.4% |
+| **agent-memory 0.2.0** | 90.9% | 98.1% | 88.9% |
+| MemPalace, hybrid v4 (424 questions) | 90.1% | 98.3% | 88.7% |
+| agentmemory 0.9.40, words only | 87.2% | 97.4% | 87.0% |
+| Plain Postgres full-text search | 68.3% | 93.4% | 76.4% |
 
-This measures finding, not answering. How it was run, including where it does badly, is in [evals](evals/README.md).
+So we are level with the best of those, not ahead. Systems that pay for embeddings report up to 95.5% in the last column. On LoCoMo, a second benchmark, version 0.2.0 hardly improved. How everything was run, including where it does badly, is in [evals](evals/README.md).
 
 **Real agents.** Claude Code saved a decision through its hooks, and a new session elsewhere answered from it with every tool switched off. The real Codex program received the same memory and saved its own turn, with a stand-in for OpenAI's model.
 

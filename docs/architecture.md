@@ -32,6 +32,8 @@ Each candidate gets one score. The first part is BM25 as a share of what a recor
 
 Meaning comes from a [table of word vectors](../models/README.md) that ships with the package. It takes a tenth of a millisecond per turn and needs no network, so it always runs. It knows English; other languages go by words, unless an embedding model is set. There is no approximate vector index: one person has thousands of rows, not billions, and shared approximate indexes lose results for small users.
 
+What is shown of a turn matters as much as finding it. The user's own words come first and nearly whole, because that is where people state facts about themselves, and the best passage of the agent's reply fills the rest. The first two results get 1,000 characters each and the others 500, up to 12 results or 1,500 tokens.
+
 Two modes. `search` returns the best there is. `auto`, which hooks call before every prompt, returns something only if words and meaning together reach 0.7, and nothing if more than 20 records do, because then it is routine work. Usually it returns nothing. How these numbers were chosen is in [evals](../evals/README.md).
 
 ## The brief
