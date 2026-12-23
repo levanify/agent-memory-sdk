@@ -4,7 +4,7 @@ import { readdir, stat } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import type { Readable } from 'node:stream';
 import * as zlib from 'node:zlib';
-import { EventInput, FactInput } from '../types.js';
+import { EventInput, FactInput, SavedRecord } from '../types.js';
 
 export interface ImportStats {
   files: number;
@@ -25,8 +25,8 @@ export interface ImportOptions {
 export interface ImportBatch {
   events?: EventInput[];
   facts?: FactInput[];
-  /** Set only by our own export: records of different spaces never share a batch, or work and personal would mix. */
-  space?: string;
+  /** Lines of our own export, put back as they were. */
+  records?: SavedRecord[];
 }
 
 export interface Importer {
@@ -36,12 +36,12 @@ export interface Importer {
   read(path: string, opts?: ImportOptions): AsyncIterable<ImportBatch>;
 }
 
-export type Item = ({ event: EventInput } | { fact: FactInput }) & { space?: string };
+export type Item = { event: EventInput } | { fact: FactInput };
 export type Json = Record<string, unknown>;
 
 export const MAX_BATCH = 100;
 /** A hundred pasted logs would make a huge request, so a batch also ends at this many characters. */
-const MAX_BATCH_CHARS = 2_000_000;
+export const MAX_BATCH_CHARS = 2_000_000;
 
 export function skip(stats: ImportStats, reason: string, count = 1): void {
   stats.skipped[reason] = (stats.skipped[reason] ?? 0) + count;
@@ -49,12 +49,13 @@ export function skip(stats: ImportStats, reason: string, count = 1): void {
 
 /** Group items into requests. Checked here because the server rejects a whole batch for one bad record. */
 export async function* batches(items: AsyncIterable<Item>, stats: ImportStats): AsyncGenerator<ImportBatch> {
-  // One open batch per space, because an export mixes them line by line.
-  const open = new Map<string | undefined, { events: EventInput[]; facts: FactInput[]; chars: number }>();
-  const close = (space: string | undefined): ImportBatch => {
-    const { events, facts } = open.get(space)!;
-    open.delete(space);
-    return { ...(events.length && { events }), ...(facts.length && { facts }), ...(space && { space }) };
+  let open = { events: [] as EventInput[], facts: [] as FactInput[] };
+  let chars = 0;
+  const close = (): ImportBatch => {
+    const { events, facts } = open;
+    open = { events: [], facts: [] };
+    chars = 0;
+    return { ...(events.length && { events }), ...(facts.length && { facts }) };
   };
   for await (const item of items) {
     const isEvent = 'event' in item;
@@ -63,14 +64,12 @@ export async function* batches(items: AsyncIterable<Item>, stats: ImportStats): 
       continue;
     }
     const size = isEvent ? (item.event.user?.length ?? 0) + (item.event.assistant?.length ?? 0) : item.fact.text.length;
-    const now = open.get(item.space);
-    if (now && (now.events.length + now.facts.length >= MAX_BATCH || now.chars + size > MAX_BATCH_CHARS)) yield close(item.space);
-    const batch = open.get(item.space) ?? { events: [], facts: [], chars: 0 };
-    open.set(item.space, batch);
-    batch.chars += size;
-    if (isEvent) { batch.events.push(item.event); stats.events++; } else { batch.facts.push(item.fact); stats.facts++; }
+    const count = open.events.length + open.facts.length;
+    if (count && (count >= MAX_BATCH || chars + size > MAX_BATCH_CHARS)) yield close();
+    chars += size;
+    if (isEvent) { open.events.push(item.event); stats.events++; } else { open.facts.push(item.fact); stats.facts++; }
   }
-  for (const space of [...open.keys()]) yield close(space);
+  if (open.events.length + open.facts.length) yield close();
 }
 
 /** One turn being put together: a typed prompt and the last thing the assistant said to it. */

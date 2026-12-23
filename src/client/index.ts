@@ -4,7 +4,7 @@
  */
 import type {
   BriefQuery, BriefResult, Client, ClientInput, EventInput, EventRecord, Fact, FactInput, FactKind, FactStatus,
-  IngestResult, RecallQuery, RecallResult, SessionSummary, Stats,
+  IngestResult, RecallQuery, RecallResult, SessionSummary, Stats, SavedRecord,
 } from '../types.js';
 
 export type * from '../types.js';
@@ -86,7 +86,7 @@ export class MemoryClient {
   stats(): Promise<Stats> { return this.json('GET', '/v1/stats'); }
   consolidate(): Promise<{ events: number; facts: number }> { return this.json('POST', '/v1/consolidate'); }
   async export(format: 'jsonl' | 'markdown' = 'jsonl'): Promise<string> { return (await this.send('GET', `/v1/export${search({ format })}`)).text(); }
-  import(data: { platform: string; space?: string; events?: EventInput[]; facts?: FactInput[] }): Promise<IngestResult & { facts: number }> {
+  import(data: { platform: string; space?: string; events?: EventInput[]; facts?: FactInput[]; records?: SavedRecord[] }): Promise<IngestResult & { facts: number }> {
     return this.json('POST', '/v1/import', data);
   }
 

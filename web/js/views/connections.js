@@ -183,9 +183,8 @@ function created(page, { client, token }) {
   fill(page, pageHead(`${client.name} is ready to connect`, h('p', { class: 'lede' }, `${describeSpaces(client)}.`)),
     h('ol', { class: 'steps' }, client.channel === 'hook'
       ? [key, step(`Run this where you use ${app}`,
-        h('p', null, 'In a terminal on that computer. It needs the key above and this server’s address.'),
-        copyable('Command', `agent-memory connect ${client.platform}`),
-        copyable('Server address', location.origin))]
+        h('p', null, 'In a terminal on that computer. It asks for the key above.'),
+        copyable('Command', `agent-memory connect ${client.platform} --url ${location.origin}`))]
       : [key, step(`Add the server in ${app}`,
         h('p', null, 'In its settings for connectors or MCP servers, add this address and give the key as the bearer token.'),
         mcpAddress(app))],

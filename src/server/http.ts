@@ -7,7 +7,7 @@ import { bodyLimit } from 'hono/body-limit';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import { HTTPException } from 'hono/http-exception';
 import { z } from 'zod';
-import { ClientInput, EventInput, FactInput, FactKind, FactStatus, MemoryError, SpaceName } from '../types.js';
+import { ClientInput, EventInput, FactInput, FactKind, FactStatus, MemoryError, SavedRecord, SpaceName } from '../types.js';
 import type { Principal } from '../core/accounts.js';
 import type { Memory } from '../core/engine.js';
 import type { Service } from '../core/service.js';
@@ -43,7 +43,7 @@ const SessionsQuery = z.object({ platform: z.string().optional(), space: SpaceNa
 const SessionRef = z.object({ platform: z.string().min(1), session: z.string().min(1), ...Page });
 const Revision = z.object({ text: z.string().optional(), kind: FactKind.optional(), project: z.string().trim().min(1).max(200).nullable().optional(), status: z.enum(['active', 'archived']).optional() });
 const ClientChange = z.object({ name: z.string().trim().min(1).max(80).optional(), writeSpace: SpaceName.optional(), readSpaces: z.array(SpaceName).min(1).max(20).optional(), muted: z.boolean().optional() });
-const Import = z.object({ platform: z.string().trim().min(1).max(200), space: SpaceName.optional(), events: z.array(EventInput).max(100).default([]), facts: z.array(FactInput).max(500).default([]) });
+const Import = z.object({ platform: z.string().trim().min(1).max(200), space: SpaceName.optional(), events: z.array(EventInput).max(100).default([]), facts: z.array(FactInput).max(500).default([]), records: z.array(SavedRecord).max(500).default([]) });
 
 export async function createApp(o: HttpOptions): Promise<Hono<Env>> {
   const { service } = o;
@@ -192,7 +192,9 @@ export async function createApp(o: HttpOptions): Promise<Hono<Env>> {
     const b = await body(c, Import);
     const from = { platform: b.platform, space: b.space };
     const result = b.events.length ? await c.var.memory.ingest(b.events, from) : { stored: 0, duplicates: 0, erased: 0 };
-    let facts = 0;
+    const back = b.records.length ? await c.var.memory.restore(b.records) : null;
+    if (back) for (const k of ['stored', 'duplicates', 'erased'] as const) result[k] += back[k];
+    let facts = back?.facts ?? 0;
     for (const f of b.facts) {
       try { await c.var.memory.remember(f, from); facts++; } catch (e) {
         if (!(e instanceof MemoryError && e.code === 'conflict')) throw e;

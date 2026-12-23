@@ -58,17 +58,14 @@ describe('markdown', () => {
 });
 
 describe('agent-memory', () => {
-  const event = { type: 'event', id: 'e_1', space: 'work', project: null, platform: 'codex', client: null, session: 's', at: '2026-01-02T03:04:05.000Z', trust: 'user', user: 'q', assistant: 'a', turn: 't1' };
-  const fact = { type: 'fact', id: 'f_1', text: 'Likes tea', kind: 'preference', status: 'active', space: 'personal', project: 'atlas', trust: 'user', platform: 'codex', since: '2026-01-01T00:00:00.000Z' };
-  it('carries turns and current facts over, each space apart', async () => {
+  const event = { type: 'event', id: 'e_00000001', space: 'work', project: null, platform: 'codex', session: 's', turn: 't1', at: '2026-01-02T03:04:05.000Z', trust: 'user', user: 'q', assistant: 'a', distilled: true, sealed: false };
+  const fact = { type: 'fact', id: 'f_00000001', text: 'Likes tea', kind: 'preference', status: 'superseded', space: 'personal', project: 'atlas', trust: 'confirmed', platform: 'codex', since: '2026-01-01T00:00:00.000Z',
+    until: null, replacedBy: null, disputes: null, createdAt: '2026-01-01T00:00:00.000Z', sources: ['e_00000001'], model: null, reviewed: true };
+  it('hands every record over unchanged and in order, and leaves out what is not one', async () => {
     const { batches, stats } = await run('agent-memory', folder({ 'x.jsonl': jsonl(
-      { type: 'agent-memory', version: 1 }, fact, event, { ...fact, status: 'superseded', text: 'Likes coffee' }, { ...fact, status: 'archived' },
-      { ...event, id: 'e_2', space: 'personal', turn: undefined, trust: 'external' }, { type: 'new-thing' }, { ...event, session: '' }, { ...fact, text: 'x'.repeat(501) }, { ...fact, kind: 'odd' }) }));
-    const at = new Date(event.at);
-    expect(batches).toEqual([
-      { space: 'personal', facts: [{ text: 'Likes tea', kind: 'preference', project: 'atlas', since: new Date(fact.since) }], events: [{ session: 's', turn: 'e_2', user: 'q', assistant: 'a', at, platform: 'codex', external: true }] },
-      { space: 'work', events: [{ session: 's', turn: 't1', user: 'q', assistant: 'a', at, platform: 'codex', external: false }] }]);
-    expect(stats).toEqual({ files: 1, events: 2, facts: 1, skipped: { 'superseded fact': 1, 'archived fact': 1, 'unknown record': 1, 'invalid turn': 1, 'invalid fact': 2 } });
+      { type: 'agent-memory', version: 1 }, event, fact, { type: 'new-thing' }, { ...event, session: '' }, { ...fact, kind: 'odd' }) }));
+    expect(batches).toEqual([{ records: [event, fact] }]);
+    expect(stats).toEqual({ files: 1, events: 1, facts: 1, skipped: { 'invalid record': 3 } });
   });
 });
 

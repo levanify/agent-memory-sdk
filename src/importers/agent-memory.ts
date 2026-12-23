@@ -1,36 +1,32 @@
 /** Our own export (Memory.exportLines in src/core/engine.ts), for moving between servers. */
-import { DEFAULT_SPACE, type EventInput, type FactKind } from '../types.js';
-import { batches, newStats, peek, records, skip, str, toDate, walk, type Importer, type ImportStats, type Item } from './common.js';
+import { SavedRecord } from '../types.js';
+import { MAX_BATCH, MAX_BATCH_CHARS, newStats, peek, records, skip, walk, type ImportBatch, type Importer, type ImportStats } from './common.js';
 
-async function* readAll(path: string, stats: ImportStats): AsyncGenerator<Item> {
+/** In the order of the file: a fact points to turns that come before it. */
+async function* readAll(path: string, stats: ImportStats): AsyncGenerator<ImportBatch> {
+  let open: SavedRecord[] = [];
+  let chars = 0;
   for await (const file of walk(path, stats)) {
     if (!file.endsWith('.jsonl')) continue;
     stats.files++;
     for await (const r of records(file, stats)) {
-      const space = str(r.space) || DEFAULT_SPACE;
-      const at = toDate(r.at);
-      const project = str(r.project) || undefined;
-      if (r.type === 'event') {
-        const event: EventInput = {
-          session: str(r.session),
-          // The export adds the original turn id; without it the record's own id still keeps a second import from doubling up.
-          turn: str(r.turn) || str(r.id), user: str(r.user), assistant: str(r.assistant), external: r.trust === 'external',
-          ...(at && { at }), ...(project && { project }), ...(str(r.platform) && { platform: str(r.platform) }),
-        };
-        yield { event, space };
-      } else if (r.type === 'fact') {
-        // An imported fact is stored as currently believed, so one that was replaced, disputed or forgotten must stay behind.
-        if (r.status !== undefined && r.status !== 'active') { skip(stats, `${str(r.status)} fact`); continue; }
-        const since = toDate(r.since);
-        yield { fact: { text: str(r.text), kind: (str(r.kind) || 'note') as FactKind, ...(project && { project }), ...(since && { since }) }, space };
-      } else if (r.type !== 'agent-memory') skip(stats, 'unknown record');
+      if (r.type === 'agent-memory') continue;
+      const parsed = SavedRecord.safeParse(r);
+      if (!parsed.success) { skip(stats, 'invalid record'); continue; }
+      const record = r as SavedRecord;
+      const size = record.type === 'event' ? record.user.length + record.assistant.length : 300;
+      if (open.length >= MAX_BATCH || (open.length && chars + size > MAX_BATCH_CHARS)) { yield { records: open }; open = []; chars = 0; }
+      open.push(record);
+      chars += size;
+      if (record.type === 'event') stats.events++;
+      if (record.type === 'fact') stats.facts++;
     }
   }
+  if (open.length) yield { records: open };
 }
 
 export const agentMemory: Importer = {
   describe: 'agent-memory export (JSONL)',
-  detect: (path) => peek(path, (name) => name.endsWith('.jsonl'), (r) => r.type === 'agent-memory'
-    || (r.type === 'event' && 'session' in r && 'trust' in r) || (r.type === 'fact' && 'text' in r && 'trust' in r)),
-  read: (path, { stats = newStats() } = {}) => batches(readAll(path, stats), stats),
+  detect: (path) => peek(path, (name) => name.endsWith('.jsonl'), (r) => r.type === 'agent-memory'),
+  read: (path, { stats = newStats() } = {}) => readAll(path, stats),
 };
