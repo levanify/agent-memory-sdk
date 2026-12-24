@@ -235,6 +235,9 @@ export interface Client {
   revokedAt: string | null;
 }
 
+/** Who a token belongs to. */
+export interface Me { name: string; role: Role; channel: Client['channel']; clientId: string }
+
 export const ClientInput = z.object({
   name: z.string().transform(line).pipe(z.string().min(1).max(80)),
   platform: Id,

@@ -45,7 +45,7 @@ const [command = 'help', ...rest] = process.argv.slice(2);
 if (command === 'hook') {
   // The one path where speed counts and failure must be silent. Nothing else is loaded for it.
   const { hookMain } = await import('./adapters/hook.js');
-  if (rest[1] === 'start' || rest[1] === 'session-start') await import('./cli/local.js').then((m) => m.reviveIfDown(env)).catch(() => {});
+  if (rest[1] === 'start' && env.AGENT_MEMORY_DISABLE !== '1') await import('./cli/local.js').then((m) => m.reviveIfDown(env)).catch(() => {});
   await hookMain(rest[0] ?? '', rest[1] ?? '');
 } else {
   main().catch((e: Error) => {
@@ -89,11 +89,14 @@ async function main(): Promise<void> {
     case 'stop': return void console.log(await local.stop(env) ? 'Stopped.' : 'It was not running.');
 
     case 'status': {
+      const { HOST_IDS } = await import('./adapters/hosts/types.js');
       const config = local.readConfig(env);
       if (!config.url) return void console.log('Not set up. Run "agent-memory start", or "agent-memory login <url>" for a server elsewhere.');
       const up = await local.healthy(config.url);
       console.log(`Server     ${config.url} ${up ? '(running)' : '(not reachable)'}`);
       console.log(`Connected  ${Object.keys(config.connections ?? {}).join(', ') || 'no agents yet'}`);
+      const { backlog } = await import('./adapters/spool.js');
+      for (const b of backlog(HOST_IDS, env)) console.log(`Waiting    ${b.platform}: ${b.turns} ${b.turns === 1 ? 'turn' : 'turns'} not sent yet${up && b.turns > 5 ? `; if this does not shrink, run "agent-memory connect ${b.platform}" again` : ''}`);
       if (!up) { process.exitCode = 1; return; }
       const s = await (await client()).stats();
       console.log(`Stored     ${s.events} turns in ${s.sessions} conversations, ${s.facts.active} ${s.facts.active === 1 ? 'fact' : 'facts'}${s.facts.disputed ? `, ${s.facts.disputed} to settle in the dashboard` : ''}`);
@@ -134,7 +137,9 @@ async function main(): Promise<void> {
         if (config.url && config.url !== url) throw new Error(`This computer uses ${config.url}. Run "agent-memory login ${url}" to change that.`);
         const token = (env.AGENT_MEMORY_TOKEN || await ask('Key for this connection: ')).trim();
         const { MemoryClient } = await import('./client/index.js');
-        await new MemoryClient({ url, token }).brief();
+        const { channel } = await new MemoryClient({ url, token }).me();
+        // Hooks send whole turns, which the server takes from no other kind of key. It would refuse each one, and nobody would see it.
+        if (hostFor(platform) && channel !== 'hook') throw new Error(`This is not a key for ${hostFor(platform)!.name}. Choose ${hostFor(platform)!.name} when you add the connection in the dashboard, and use the key it shows.`);
         return report(connect(platform, { scope: flags.project ? 'project' : 'user', dryRun: flags['dry-run'], url, token }), flags['dry-run']);
       }
       if (!config.url) throw new Error('Run "agent-memory start" first, or "agent-memory login <url>".');

@@ -7,7 +7,7 @@ import { bodyLimit } from 'hono/body-limit';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import { HTTPException } from 'hono/http-exception';
 import { z } from 'zod';
-import { BriefQuery, ClientChange, ClientInput, EventInput, FactChange, FactInput, FactsQuery, ImportInput, MemoryError, PageQuery, RecallQuery, SessionsQuery } from '../types.js';
+import { type Me, BriefQuery, ClientChange, ClientInput, EventInput, FactChange, FactInput, FactsQuery, ImportInput, MemoryError, PageQuery, RecallQuery, SessionsQuery } from '../types.js';
 import type { Principal, TokenKind } from '../core/accounts.js';
 import type { Memory } from '../core/engine.js';
 import type { Service } from '../core/service.js';
@@ -138,7 +138,7 @@ export async function createApp(o: HttpOptions): Promise<Hono<Env>> {
   const query = <T extends z.ZodType>(c: Context, schema: T): z.output<T> => schema.parse(c.req.query());
   const body = async <T extends z.ZodType>(c: Context, schema: T): Promise<z.output<T>> => schema.parse(await c.req.json().catch(() => { throw new MemoryError('invalid', 'The body must be JSON.'); }));
 
-  app.get('/v1/me', async (c) => c.json({ name: await accounts.userName(c.var.who.userId), role: c.var.who.role, clientId: c.var.who.clientId }));
+  app.get('/v1/me', async (c) => c.json({ name: await accounts.userName(c.var.who.userId), role: c.var.who.role, channel: c.var.who.channel, clientId: c.var.who.clientId } satisfies Me));
   app.post('/v1/events', async (c) => c.json(await c.var.memory.ingest((await body(c, z.object({ events: z.array(EventInput).min(1).max(100) }))).events)));
   app.get('/v1/brief', async (c) => c.json(await c.var.memory.brief(query(c, BriefQuery))));
   app.post('/v1/recall', async (c) => c.json(await c.var.memory.recall(await body(c, RecallQuery))));

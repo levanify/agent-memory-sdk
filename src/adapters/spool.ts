@@ -33,6 +33,11 @@ export function enqueue(platform: string, event: EventInput, env: Env): void {
   for (const file of files.slice(0, Math.max(0, files.length - MAX_WAITING))) rmSync(file, { force: true });
 }
 
+/** How many turns wait, per platform. A few are on their way; many mean that a hook cannot deliver them. */
+export function backlog(platforms: readonly string[], env: Env): { platform: string; turns: number }[] {
+  return platforms.map((platform) => ({ platform, turns: waiting(platform, env).length })).filter((b) => b.turns > 0);
+}
+
 export async function flush(platform: string, client: MemoryClient, env: Env): Promise<void> {
   // The newest goes with the oldest, so the turn that just ended does not queue behind an old backlog.
   const files = waiting(platform, env);

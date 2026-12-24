@@ -40,7 +40,7 @@ more than sixty wait, the server answers 429, and a body over 8 MB gets 413.
 ## Dashboard sign-in
 
 `POST /v1/login` with `{ key }` sets an HttpOnly, SameSite=Strict cookie that acts as an owner token. `POST /v1/logout` clears it.
-`GET /v1/me` returns `{ name, role, clientId }`. Requests that use the cookie and change something must come from the same origin.
+`GET /v1/me` returns `{ name, role, channel, clientId }`, with any kind of token. Requests that use the cookie and change something must come from the same origin.
 
 ## MCP and OAuth
 

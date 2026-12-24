@@ -2,22 +2,43 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { closeSync, mkdirSync, openSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { memoryHome, readJson, writePrivate, type Config, type Env } from '../adapters/home.js';
+import { configFile, memoryHome, readConfig as readConfigFile, saveConfig as saveConfigFile, type Config, type Env } from '../adapters/home.js';
 import type { Accounts } from '../core/accounts.js';
 import { alive, holderOf, lockFile } from '../core/lock.js';
 
 const DEFAULT_PORT = 7490;
 
+/**
+ * What the server on this computer is started with, and the variable each becomes. All of it is kept in
+ * the config file, because a hook may start the server again from an app that knows none of these: one
+ * that lost the address of a local model would send conversations to a public one. Keys are not kept.
+ */
+const SETTINGS = {
+  llm: 'AGENT_MEMORY_LLM', embed: 'AGENT_MEMORY_EMBED', rerank: 'AGENT_MEMORY_RERANK',
+  models: 'AGENT_MEMORY_MODELS', monthlyTokens: 'AGENT_MEMORY_MONTHLY_TOKENS',
+  openaiUrl: 'OPENAI_BASE_URL', openaiEmbedUrl: 'OPENAI_EMBED_BASE_URL', anthropicUrl: 'ANTHROPIC_BASE_URL',
+} as const;
+type Setting = keyof typeof SETTINGS;
+type Settings = Partial<Record<Setting, string>>;
+const NAMES = Object.keys(SETTINGS) as Setting[];
+/** `start` has options for these. */
+const OPTIONS = ['llm', 'embed', 'rerank'] as const satisfies Setting[];
+export type StartOptions = Pick<Settings, (typeof OPTIONS)[number]> & { port?: number };
+
+const pick = (names: readonly Setting[], value: (name: Setting) => string | undefined): Settings =>
+  Object.fromEntries(names.flatMap((n) => { const v = value(n); return v === undefined ? [] : [[n, v]]; }));
+/** Not set, empty and "off" are the same. */
+const sameSettings = (a: Settings, b: Settings): boolean => NAMES.every((n) => (a[n] || 'off') === (b[n] || 'off'));
+
 export interface LocalConfig extends Config {
   /** Key of the server at `url`, which may be this one or another. */
   ownerKey?: string;
   /** The server on this computer. It keeps its own key, so that using another server for a while does not lock you out. */
-  local?: { port: number; llm?: string; embed?: string; rerank?: 'on' | 'off'; ownerKey?: string; /** Told to stop, so hooks leave it alone. */ stopped?: boolean };
+  local?: Settings & { port: number; ownerKey?: string; /** Told to stop, so hooks leave it alone. */ stopped?: boolean };
 }
 
-const configFile = (env: Env) => join(memoryHome(env), 'config.json');
-export const readConfig = (env: Env): LocalConfig => readJson<LocalConfig>(configFile(env)) ?? {};
-export const saveConfig = (env: Env, config: LocalConfig): void => writePrivate(configFile(env), `${JSON.stringify(config, null, 2)}\n`);
+export const readConfig = (env: Env): LocalConfig => readConfigFile<LocalConfig>(configFile(env));
+export const saveConfig = (env: Env, config: LocalConfig): void => saveConfigFile(configFile(env), config);
 export const dataDir = (env: Env) => join(memoryHome(env), 'data');
 export const modelsDir = (env: Env) => join(memoryHome(env), 'models');
 export const logFile = (env: Env) => join(memoryHome(env), 'server.log');
@@ -32,12 +53,16 @@ export async function healthy(url: string, timeoutMs = 1500): Promise<boolean> {
 }
 
 /** Harmless to call twice: the second copy finds the port or the database taken and leaves. */
-function launch(env: Env, { port, llm, embed, rerank }: NonNullable<LocalConfig['local']>): ChildProcess {
+function launch(env: Env, local: NonNullable<LocalConfig['local']>): ChildProcess {
   mkdirSync(memoryHome(env), { recursive: true, mode: 0o700 });
   const log = openSync(logFile(env), 'a', 0o600);
   const child = spawn(process.execPath, [process.argv[1]!, 'serve'], {
     detached: true, stdio: ['ignore', log, log],
-    env: { ...env, AGENT_MEMORY_DATABASE_URL: '', AGENT_MEMORY_ORIGIN: '', HOST: '127.0.0.1', PORT: String(port), AGENT_MEMORY_LLM: llm ?? '', AGENT_MEMORY_EMBED: embed ?? '', AGENT_MEMORY_RERANK: rerank ?? '' },
+    env: {
+      ...env, AGENT_MEMORY_DATABASE_URL: '', AGENT_MEMORY_ORIGIN: '', HOST: '127.0.0.1', PORT: String(local.port),
+      ...Object.fromEntries(OPTIONS.map((n) => [SETTINGS[n], ''])),
+      ...Object.fromEntries(NAMES.flatMap((n) => (local[n] === undefined ? [] : [[SETTINGS[n], local[n]]]))),
+    },
   });
   child.unref();
   closeSync(log);
@@ -45,31 +70,45 @@ function launch(env: Env, { port, llm, embed, rerank }: NonNullable<LocalConfig[
 }
 
 /** `reconnect`: agents that were set up for another address and need `connect` again. */
-export async function start(env: Env, options: { port?: number; llm?: string; embed?: string; rerank?: 'on' | 'off' }): Promise<{ url: string; reconnect: string[] }> {
+export async function start(env: Env, { port, ...options }: StartOptions): Promise<{ url: string; reconnect: string[] }> {
   const before = readConfig(env);
-  const wanted = { port: options.port ?? before.local?.port ?? DEFAULT_PORT, llm: options.llm ?? before.local?.llm ?? env.AGENT_MEMORY_LLM, embed: options.embed ?? before.local?.embed ?? env.AGENT_MEMORY_EMBED, rerank: options.rerank ?? before.local?.rerank ?? (env.AGENT_MEMORY_RERANK === 'on' ? 'on' : undefined) };
+  const saved: Settings = before.local ?? {};
+  const given: Settings = options;
+  const now = (n: Setting) => env[SETTINGS[n]];
+  const wanted = {
+    port: port ?? before.local?.port ?? DEFAULT_PORT,
+    // An option counts until another one is given. The rest follows the environment, whenever it says something.
+    ...pick(OPTIONS, now), ...pick(NAMES, (n) => saved[n]), ...pick(NAMES.filter((n) => !OPTIONS.some((o) => o === n)), now), ...pick(OPTIONS, (n) => given[n]),
+  };
   const url = urlOf(wanted.port);
   const file = lockFile(dataDir(env));
   let pid = holderOf(file);
-  const same = before.local && (['port', 'llm', 'embed'] as const).every((k) => (before.local![k] || undefined) === (wanted[k] || undefined)) && (before.local.rerank ?? 'off') === (wanted.rerank ?? 'off');
+  const same = before.local && before.local.port === wanted.port && sameSettings(before.local, wanted);
   if (pid && !same) throw new Error('Already running with other settings. Run "agent-memory stop" first.');
-  const started = { ended: false };
+  const ours = { ended: 0 };
   if (!pid) {
     const child = launch(env, wanted);
     pid = child.pid;
-    child.once('exit', () => { started.ended = true; });
+    child.once('exit', () => { ours.ended = Date.now(); });
   }
   // The first start creates the database, which can take a while on a busy computer.
   const until = Date.now() + 120_000;
   while (!(holderOf(file) === pid && await healthy(url, 2000))) {
-    if (started.ended || Date.now() > until) throw new Error(`The server did not start: ${lastLine(logFile(env))}`);
+    if (ours.ended) {
+      const problem = lastLine(logFile(env));
+      // A hook may have started one a moment before, which has the port already and the database soon. That one will do.
+      const beaten = same && /in use|already open/.test(problem) && Date.now() < ours.ended + 20_000;
+      if (!beaten && holderOf(file) === undefined) throw new Error(`The server did not start: ${problem}`);
+      pid = holderOf(file) ?? pid;
+    }
+    if (Date.now() > until) throw new Error(`The server did not start: ${lastLine(logFile(env))}`);
     await new Promise((r) => setTimeout(r, 200));
   }
-  const now = readConfig(env);
-  const ownerKey = now.local?.ownerKey;
+  const after = readConfig(env);
+  const ownerKey = after.local?.ownerKey;
   // Tokens belong to the server that issued them. This one may have moved to another port, which is no other server.
-  const ours = before.url === undefined || (before.local && before.url === urlOf(before.local.port));
-  saveConfig(env, { url, ownerKey, local: { ...wanted, ownerKey }, ...(ours && { connections: now.connections }) });
+  const own = before.url === undefined || (before.local && before.url === urlOf(before.local.port));
+  saveConfig(env, { url, ownerKey, local: { ...wanted, ownerKey }, ...(own && { connections: after.connections }) });
   return { url, reconnect: before.url === undefined || before.url === url ? [] : Object.keys(before.connections ?? {}) };
 }
 

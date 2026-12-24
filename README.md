@@ -12,7 +12,7 @@ ChatGPT, Claude, Grok, Manus ── MCP ▶└───────────�
 
 ![The dashboard: what your agents remember, and what needs a decision from you](docs/images/memory.png)
 
-Version 0.1. It works and is tested, but it is new. See [what is proven and what is not](#what-is-proven-and-what-is-not).
+It works and is tested, but it is new. See [what is proven and what is not](#what-is-proven-and-what-is-not).
 
 ## Start
 

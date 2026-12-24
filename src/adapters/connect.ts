@@ -4,7 +4,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { apply, plan, repositoryOf, type Edit, type FileChange } from './edits.js';
-import { memoryHome, readJson, writePrivate, type Config, type Env } from './home.js';
+import { configFile, readConfig, saveConfig, type Config, type Env } from './home.js';
 import { HOOK_EVENTS, HOSTS, hostFor, mcpUrl, type ConnectContext, type Host, type HostId } from './hosts/index.js';
 import { INSTRUCTIONS_SNIPPET, MCP_ONLY, type McpOnlyId } from './mcp-only.js';
 
@@ -52,7 +52,7 @@ export function connect(platform: string, options: ConnectOptions): ConnectResul
   const where = locate(options);
   const context = contextFor(host, options, url, options.token);
   const changes = plan([...host.edits(context), skillFor(host, context)], 'add', isOurs(host.id));
-  const config: Config = readJson(where.config) ?? {};
+  const config: Config = readConfig(where.config);
   const next: Config = { ...config, url, connections: { ...config.connections, [host.id]: { token: options.token } } };
   const configChanges = JSON.stringify(next) === JSON.stringify(config) ? [] : [configChange(where.config, host.id)];
   let backups: string[] = [];
@@ -83,7 +83,7 @@ export function disconnect(platform: string, options: DisconnectOptions = {}): C
   const shared = Object.values(HOSTS).some((other) => other !== host && skillFor(other, context).file === skill.file && isConnected(other, context));
   const changes = plan(shared ? edits : [...edits, skill], 'remove', isOurs(host.id));
 
-  const config: Config = readJson(where.config) ?? {};
+  const config: Config = readConfig(where.config);
   // After removing it from one project, the token is still needed if the user's own files use it.
   const keepToken = context.scope === 'project' && isConnected(host, contextFor(host, { home: options.home }, 'http://unused', 'unused'));
   const configChanged = !keepToken && config.connections?.[host.id] !== undefined;
@@ -123,7 +123,7 @@ function checkUrl(url: string): string {
   return url.replace(/\/+$/, '');
 }
 
-const locate = ({ home }: DisconnectOptions) => ({ config: join(memoryHome(envFor(home)), 'config.json') });
+const locate = ({ home }: DisconnectOptions) => ({ config: configFile(envFor(home)) });
 /** A caller that names a home gets exactly that home, whatever this process's variables say. */
 const envFor = (home: string | undefined): Env => (home ? { HOME: home } : process.env);
 
@@ -158,6 +158,5 @@ function skillFor(host: Host, c: ConnectContext): Edit & { kind: 'file' } {
   return { kind: 'file', file: join(folder, 'skills/agent-memory/SKILL.md'), text, mark: 'source: agent-memory-sdk' };
 }
 
-const saveConfig = (file: string, config: Config) => writePrivate(file, `${JSON.stringify(config, null, 2)}\n`);
 const configChange = (path: string, id: string): FileChange => ({ path, action: existsSync(path) ? 'update' : 'create', entries: ['url', `connections.${id}`] });
 const describe = ({ path, action, entries }: FileChange): FileChange => ({ path, action, entries });

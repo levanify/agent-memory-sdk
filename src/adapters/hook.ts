@@ -1,4 +1,3 @@
-#!/usr/bin/env node
 /**
  * The program agents run as a hook: `agent-memory hook <platform> <event>`, payload on stdin.
  *
@@ -6,8 +5,7 @@
  * its deadline. It starts on every prompt, so it loads only node builtins and the small files here.
  */
 import { createHash, randomBytes } from 'node:crypto';
-import { closeSync, fstatSync, openSync, readSync, realpathSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
+import { closeSync, fstatSync, openSync, readSync } from 'node:fs';
 import type { EventInput } from '../types.js';
 import { MemoryClient } from '../client/index.js';
 import { connectionFor, userHome, type Env } from './home.js';
@@ -207,10 +205,4 @@ export async function hookMain(platform: string, event: string, env: Env = proce
   } catch { /* As above. */ }
   if (out) await new Promise((done) => process.stdout.write(out, done));
   process.exit(0);
-}
-
-if (process.argv[1] && isMain(process.argv[1])) void hookMain(process.argv[2] ?? '', process.argv[3] ?? '');
-
-function isMain(script: string): boolean {
-  try { return realpathSync(script) === fileURLToPath(import.meta.url); } catch { return false; }
 }

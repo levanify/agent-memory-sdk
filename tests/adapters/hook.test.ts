@@ -141,9 +141,10 @@ describe('staying out of the way', () => {
     expect(server.calls).toEqual([]);
   });
 
+  // What the platforms run is the command line, so this and the next test start there.
   it('exits 0 and on time as a process, even if stdin never closes', async () => {
     const began = Date.now();
-    const child = spawn(process.execPath, ['--import', 'tsx', 'src/adapters/hook.ts', 'claude-code', 'stop'], { env: { PATH: process.env.PATH, HOME: home, AGENT_MEMORY_TIMEOUT_MS: '200' }, stdio: ['pipe', 'pipe', 'pipe'] });
+    const child = spawn(process.execPath, ['--import', 'tsx', 'src/cli.ts', 'hook', 'claude-code', 'stop'], { env: { PATH: process.env.PATH, HOME: home, AGENT_MEMORY_TIMEOUT_MS: '200' }, stdio: ['pipe', 'pipe', 'pipe'] });
     let out = '';
     child.stdout.on('data', (d) => { out += d; });
     child.stderr.on('data', (d) => { out += d; });
@@ -162,7 +163,7 @@ describe('staying out of the way', () => {
         else expect(from).toMatch(/^node:/);
       }
     };
-    visit('src/adapters/hook.ts');
+    for (const file of ['src/cli.ts', 'src/cli/local.ts', 'src/adapters/hook.ts']) visit(file);
     expect([...seen].some((f) => f.endsWith('src/types.ts'))).toBe(false);
   });
 });

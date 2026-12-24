@@ -4,7 +4,7 @@
  */
 import type {
   BriefQuery, BriefResult, Client, ClientChange, ClientInput, ErasureReceipt, EventInput, EventRecord, Fact, FactChange, FactInput, FactsQuery,
-  ImportInput, ImportResult, IngestResult, Item, PageQuery, RecallQuery, RecallResult, SessionsQuery, SessionSummary, Stats,
+  ImportInput, ImportResult, IngestResult, Item, Me, PageQuery, RecallQuery, RecallResult, SessionsQuery, SessionSummary, Stats,
 } from '../types.js';
 
 export type * from '../types.js';
@@ -35,6 +35,7 @@ export class MemoryClient {
 
   // What any connection may do.
 
+  me(): Promise<Me> { return this.json('GET', '/v1/me'); }
   /** Store finished turns. Sending a turn again with the same session and turn id is safe. */
   ingest(events: EventInput | EventInput[]): Promise<IngestResult> {
     return this.json('POST', '/v1/events', { events: Array.isArray(events) ? events : [events] });

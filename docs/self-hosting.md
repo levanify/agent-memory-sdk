@@ -48,15 +48,28 @@ We tested the container with Compose, and the database as an ordinary admin role
 |---|---|
 | `AGENT_MEMORY_DATABASE_URL` | `postgres://...`. Without it, an embedded database in `~/.agent-memory/data`. |
 | `AGENT_MEMORY_ORIGIN` | Public address, for example `https://memory.example.com`. |
-| `HOST`, `PORT` | Where to listen. The container uses `0.0.0.0` and `7490`. |
+| `HOST`, `PORT` | Where to listen. Default `127.0.0.1` and `7490`. With Compose, `PORT` in `.env` is the port on your machine. |
 | `AGENT_MEMORY_LLM` | Model for distilling: `anthropic/<model>`, `openai/<model>` or `command:<program>`. Unset: no distilling. |
 | `AGENT_MEMORY_EMBED` | `openai/<model>` replaces the built-in search by meaning, which knows English only. Every turn is then sent to that model. |
 | `AGENT_MEMORY_RERANK` | `on` fetches a small neural model once and uses it to put search results in a better order. See below. Default `off`. |
 | `AGENT_MEMORY_MODELS` | Where that model is kept. Default `~/.agent-memory/models`. |
-| `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `OPENAI_BASE_URL` | For the above. `OPENAI_BASE_URL` points at any compatible server. `OPENAI_EMBED_BASE_URL` and `OPENAI_EMBED_API_KEY` override it for embeddings. |
+| `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` | For the above. Without a key, nothing is sent to these two providers. |
+| `OPENAI_BASE_URL`, `ANTHROPIC_BASE_URL` | A compatible server of your own, such as Ollama, vLLM or a gateway. `OPENAI_EMBED_BASE_URL` and `OPENAI_EMBED_API_KEY` override it for embeddings. |
 | `AGENT_MEMORY_MONTHLY_TOKENS` | Distilling limit per person per month. Default 5,000,000; `none` for no limit. |
 | `AGENT_MEMORY_DB_POOL` | Database connections per container. Default 10. |
 | `AGENT_MEMORY_ADDRESS_HEADER` | Header in which your proxy gives the caller's address, for rate limits. The last address in it is used, so your proxy must add it itself. |
+
+### On your own computer
+
+`agent-memory start` keeps its options and the settings above that are not secret, so the server comes back the same when an agent restarts it after a reboot. It never writes down an API key. If your key is only set in a terminal, run `agent-memory start` there after a reboot, or distilling waits until you do; `agent-memory status` says so.
+
+| Variable | |
+|---|---|
+| `AGENT_MEMORY_HOME` | Folder for the database, config, queue and models. Default `~/.agent-memory`. |
+| `AGENT_MEMORY_DISABLE=1` | Hooks do nothing in this environment. |
+| `AGENT_MEMORY_URL`, `AGENT_MEMORY_TOKEN` | Server and key for the hooks, instead of the config file. Both or neither. |
+| `AGENT_MEMORY_OWNER_KEY` | The key for `agent-memory login`, instead of typing it. |
+| `AGENT_MEMORY_TIMEOUT_MS` | How long a hook may take. Default 2500. |
 
 ## Better search with a local model
 
@@ -74,11 +87,11 @@ By default people sign in with their owner key. With any OpenID Connect provider
 
 | Variable | |
 |---|---|
-| `AGENT_MEMORY_OIDC_ISSUER`, `_CLIENT_ID`, `_CLIENT_SECRET` | From your provider. |
+| `AGENT_MEMORY_OIDC_ISSUER`, `AGENT_MEMORY_OIDC_CLIENT_ID`, `AGENT_MEMORY_OIDC_CLIENT_SECRET` | From your provider. |
 | `AGENT_MEMORY_OIDC_DOMAINS` | Only these email domains may sign in, separated by commas. |
 | `AGENT_MEMORY_OIDC_TRUST_EMAIL=1` | For providers that never mark addresses as verified, such as Entra ID. Use it only if your administrators assign the addresses. |
 | `AGENT_MEMORY_OIDC_LABEL` | Text on the button. |
-| `AGENT_MEMORY_OPEN_REGISTRATION=1` | Create an account at the first sign-in. Needs the domains above. |
+| `AGENT_MEMORY_OPEN_REGISTRATION=1` | Create an account at the first sign-in. Needs the domains above, or `AGENT_MEMORY_OIDC_ANYONE=1` to let in everyone the provider knows, which for Google is the whole world. |
 
 This sign-in is for connecting chat apps. The dashboard and the command line still use the owner key in this version.
 

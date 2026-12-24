@@ -4,6 +4,7 @@ import { dirname, join } from 'node:path';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { connect, disconnect, PLATFORMS } from '../../src/adapters/connect.js';
 import { HOST_IDS, HOSTS, type HostId } from '../../src/adapters/hosts/index.js';
+import { VERSION } from '../../src/version.js';
 import { snapshot, tempHome } from './helpers.js';
 
 const URL_ = 'https://memory.example.com';
@@ -183,6 +184,14 @@ it('refuses what it cannot use', () => {
   expect(() => connect('codex', { url: 'memory.example.com', token: TOKEN, home })).toThrow(/not an http/);
 });
 
+it('stops at a damaged config file instead of replacing the keys in it', () => {
+  const damaged = '{ "url": "http://x", "connections": { "codex": { "token": "t" } }, }';
+  put('.agent-memory/config.json', damaged);
+  expect(() => connect('claude-code', { home, url: 'http://127.0.0.1:1', token: 'new' })).toThrow(/config\.json is damaged/);
+  expect(() => disconnect('codex', { home })).toThrow(/config\.json is damaged/);
+  expect(get('.agent-memory/config.json')).toBe(damaged);
+});
+
 describe('plugin', () => {
   const plugin = 'plugins/agent-memory';
   const read = (file: string) => JSON.parse(readFileSync(file, 'utf8'));
@@ -194,6 +203,11 @@ describe('plugin', () => {
         .map(([on, [group]]) => ({ on, matcher: group.matcher, event: / hook \S+ (\w+) /.exec(group.hooks[0].command)?.[1] }));
       expect(registered).toEqual(HOSTS[host].hooks.map(({ on, event, matcher }) => ({ on, matcher, event })));
     }
+  });
+
+  it('has the version of the package, as the program does', () => {
+    const { version } = read('package.json');
+    expect([VERSION, read(`${plugin}/.claude-plugin/plugin.json`).version, read(`${plugin}/.codex-plugin/plugin.json`).version]).toEqual([version, version, version]);
   });
 
   it('stays silent when agent-memory is not installed', () => {

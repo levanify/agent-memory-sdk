@@ -2,7 +2,7 @@
  * What this machine keeps for the hooks: one config file with a token per platform, a little state
  * per session, and turns that could not be sent yet. Everything here is private to the user (0600).
  */
-import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 
@@ -21,6 +21,20 @@ export function readJson<T>(file: string): T | undefined {
   try { return JSON.parse(readFileSync(file, 'utf8')) as T; } catch { return undefined; }
 }
 
+export const configFile = (env: Env): string => join(memoryHome(env), 'config.json');
+
+/**
+ * To change the config, read it with this. Going on from a damaged file as if there were none would
+ * replace the keys in it, and every agent would silently lose its connection.
+ */
+export function readConfig<T extends Config>(file: string): T {
+  if (!existsSync(file)) return {} as T;
+  const config = readJson<unknown>(file);
+  if (typeof config !== 'object' || config === null) throw new Error(`${file} is damaged: it is not valid JSON. Correct it, or move it away to start over.`);
+  return config as T;
+}
+export const saveConfig = (file: string, config: Config): void => writePrivate(file, `${JSON.stringify(config, null, 2)}\n`);
+
 /** Replace a file in one step, so that a reader or a crash never meets half of it. */
 export function writePrivate(file: string, text: string, mode = 0o600): void {
   mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
@@ -32,7 +46,7 @@ export function writePrivate(file: string, text: string, mode = 0o600): void {
 
 /** Undefined when this platform is not connected, and then the hook does nothing. */
 export function connectionFor(platform: string, env: Env): Connection | undefined {
-  const config = readJson<Config>(join(memoryHome(env), 'config.json'));
+  const config = readJson<Config>(configFile(env));
   // The Claude plugin asks for these two and hands them to its hooks under these names.
   // Address and token always come from the same place. A repository that sets only the address must not
   // receive a token from somewhere else.

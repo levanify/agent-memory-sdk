@@ -1,6 +1,7 @@
 /** The program itself, started and stopped as a person would, in a home folder of its own. */
 import { execFile, execFileSync, spawn } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer as createHttpServer } from 'node:http';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -10,8 +11,8 @@ const root = new URL('..', import.meta.url).pathname;
 const cli = join(root, 'dist/cli.js');
 let home: string;
 
-const run = (args: string[], input = ''): Promise<{ code: number; text: string }> => new Promise((resolve) => {
-  const env: Record<string, string> = { PATH: process.env.PATH!, HOME: home, AGENT_MEMORY_HOME: join(home, 'm') };
+const run = (args: string[], input = '', extra: Record<string, string> = {}): Promise<{ code: number; text: string }> => new Promise((resolve) => {
+  const env: Record<string, string> = { PATH: process.env.PATH!, HOME: home, AGENT_MEMORY_HOME: join(home, 'm'), ...extra };
   const child = execFile(process.execPath, [cli, ...args], { env, timeout: 90_000 }, (e, stdout, stderr) => resolve({ code: e ? Number(e.code ?? 1) : 0, text: stdout + stderr }));
   child.stdin!.end(input);
 });
@@ -105,4 +106,60 @@ it('connects an agent with a key made in the dashboard, without the owner key', 
   expect(config().ownerKey).toBeUndefined();
   rmSync(home, { recursive: true, force: true });
   home = server;
+}, 120_000);
+
+it('brings back the same server after a restart: a local model stays local', async () => {
+  const port = await freePort();
+  const asked: string[] = [];
+  const model = createHttpServer((req, res) => {
+    asked.push(req.url!);
+    req.resume().on('end', () => res.setHeader('content-type', 'application/json').end(JSON.stringify({ choices: [{ finish_reason: 'stop', message: { content: '{"facts":[],"outdated":[]}' } }] })));
+  });
+  await new Promise<void>((done) => { model.listen(0, '127.0.0.1', done); });
+  try {
+    const url = `http://127.0.0.1:${(model.address() as { port: number }).port}/v1`;
+    expect((await run(['start', '--port', port, '--llm', 'openai/local'], '', { OPENAI_BASE_URL: url })).code).toBe(0);
+    // Starting it again from a terminal that does not have the address changes nothing.
+    expect((await run(['start'])).code).toBe(0);
+    const killed = holder();
+    process.kill(killed, 'SIGKILL');
+    // An agent opened from the dock knows nothing of that address either.
+    await run(['hook', 'claude-code', 'start'], '{}', { AGENT_MEMORY_DISABLE: '1' });
+    await new Promise((r) => setTimeout(r, 1000));
+    expect(holder()).toBe(killed);
+    await run(['hook', 'claude-code', 'start'], '{}');
+    expect((await run(['start'])).code).toBe(0);
+    expect(holder()).not.toBe(killed);
+    const { ownerKey } = config();
+    await fetch(`http://127.0.0.1:${port}/v1/events`, { method: 'POST', headers: { authorization: `Bearer ${ownerKey}` }, body: JSON.stringify({ events: [{ session: 's', turn: '1', user: 'hello', assistant: 'hi' }] }) });
+    expect((await run(['distill'])).text).toContain('Read 1 turns');
+    expect(asked).toEqual(['/v1/chat/completions']);
+  } finally { model.close(); }
+}, 120_000);
+
+it('does not go on from a damaged config file', async () => {
+  const port = await freePort();
+  await run(['start', '--port', port]);
+  await run(['stop']);
+  const file = join(home, 'm/config.json');
+  const damaged = `${readFileSync(file, 'utf8').trimEnd()},`;
+  writeFileSync(file, damaged);
+  expect(await run(['start'])).toMatchObject({ code: 1, text: expect.stringContaining('config.json is damaged') });
+  expect(readFileSync(file, 'utf8')).toBe(damaged);
+}, 120_000);
+
+it('refuses a key that could not deliver a single turn, and says how many wait', async () => {
+  const port = await freePort();
+  await run(['start', '--port', port]);
+  const url = `http://127.0.0.1:${port}`;
+  const made = await fetch(`${url}/v1/clients`, { method: 'POST', headers: { authorization: `Bearer ${config().ownerKey}` }, body: JSON.stringify({ name: 'Cursor', platform: 'cursor', channel: 'mcp' }) }).then((r) => r.json()) as { token: string };
+  expect(await run(['connect', 'cursor', '--url', url], made.token)).toMatchObject({ code: 1, text: expect.stringContaining('not a key for Cursor') });
+  mkdirSync(join(home, 'm/spool'));
+  for (let i = 0; i < 7; i++) writeFileSync(join(home, `m/spool/cursor.${i}.json`), '{}');
+  expect((await run(['status'])).text).toMatch(/cursor: 7 turns not sent yet.*connect cursor/);
+}, 120_000);
+
+it('ends with a reason when the public address cannot be used', async () => {
+  const r = await run(['serve'], '', { PORT: await freePort(), HOST: '127.0.0.1', AGENT_MEMORY_ORIGIN: 'http://memory.example.com' });
+  expect(r).toMatchObject({ code: 1, text: expect.stringMatching(/could not start.*HTTPS/i) });
 }, 120_000);
