@@ -12,6 +12,23 @@ src/importers/    readers for old histories
 web/              the dashboard: plain files, no build step
 ```
 
+Imports go one way, and `pnpm run lint` refuses the others. `types.ts` imports nothing of ours. `core/` does not know HTTP. `server/` uses `core/`. `client/` depends on nothing but types, because hooks load it before every prompt. `adapters/` and `importers/` use the client or plain data, never the engine.
+
+Inside `core/`, a request goes through `engine.ts`, which decides who may do what:
+
+```
+engine.ts      one connection's view of one person's memory. Every rule about access is here.
+  access.ts      what a connection may see, as SQL
+  facts.ts       the only code that adds or closes a fact
+  search.ts      ranking; candidates.ts finds what is ranked, when.ts reads dates, meaning.ts compares meaning
+  transfer.ts    export and restore
+distill.ts     turns into facts, in the background
+service.ts     wires the above together; accounts.ts knows people, connections and tokens
+schema.ts      migrations; db.ts runs them, on a server or embedded
+```
+
+Input is checked once, against a schema in `types.ts` that the server, the client library and the engine share.
+
 ## Two kinds of record
 
 **Event**: one finished turn, word for word, as a platform reported it. **Fact**: one short sentence worth carrying forward, said outright or distilled from events, with links to them.
@@ -62,7 +79,7 @@ Optional. A user's pending turns are due when there are about 20,000 tokens, or 
 
 The server assigns this from the channel, never from the text. A distilled fact takes the lowest trust of its turns, and counts as the user's only if the model can quote the user's words and the server finds that quote in what the user typed. For a turn that read outside content, the distiller never sees the agent's half.
 
-A fact can replace only facts of equal or lower trust. Otherwise it is marked disputed, shown to no agent, and waits for the user.
+A fact can replace only facts of equal or lower trust. Otherwise it is marked disputed, shown to no agent, and waits for the user. The agent that saved it is told so.
 
 This limits poisoning. It does not end it. See [SECURITY.md](../SECURITY.md).
 
@@ -74,7 +91,7 @@ Within one person, each connection writes to one **space** and reads the spaces 
 
 ## Erasing
 
-Erasing a turn removes it, every fact resting on it, and those facts' vectors and history. Facts that also rested on other turns can be written again from those. A key and a hash without content remain, so a late retry or an import cannot bring it back. The receipt names the connections that may already have read it, because what an agent has seen cannot be recalled. Backups keep their copy until they expire.
+Erasing a turn removes it, every fact resting on it, and those facts' vectors and history. Facts that also rested on other turns can be written again from those. A key and a hash without content remain, so a late retry or an import cannot bring it back. The receipt names the connections that may already have read it, because what an agent has seen cannot be recalled. A fact that was replaced stays closed even if what replaced it is erased, since nobody has said it is true again; the user can restore it. Backups keep their copy until they expire.
 
 ## Left out on purpose
 
