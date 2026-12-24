@@ -42,7 +42,13 @@ That stores and finds every turn, and calls no model. To also have facts written
 agent-memory stop && agent-memory start --llm "command:claude -p --model haiku"
 ```
 
-`anthropic/claude-haiku-5-5` and `openai/<model>` work too, with an API key in the environment. `openai/` covers any compatible server, such as Azure, Ollama or vLLM.
+For better search, let a small neural model on your computer reread the results. It is free and sends nothing anywhere. It fetches about 440 MB once and adds a few seconds to a search that an agent asks for, and nothing to the hooks. It is meant for a Mac with Apple silicon; [other computers](docs/self-hosting.md#better-search-with-a-local-model) need four fast cores.
+
+```bash
+agent-memory stop && agent-memory start --rerank on
+```
+
+For facts, `anthropic/claude-haiku-5-5` and `openai/<model>` work too, with an API key in the environment. `openai/` covers any compatible server, such as Azure, Ollama or vLLM.
 
 ## What it connects to
 
@@ -96,16 +102,17 @@ One stateless container and one Postgres with the `vector` extension. [docs/self
 | **agent-memory 0.2.0** | **75.9%** |
 | Given exactly the right conversations in full | 85.3% |
 
-**Search.** On all 470 questions, with no model and no key. The other rows also call no paid model:
+**Search.** On all 470 questions. No row here needs a key or calls a paid model:
 
 | Right conversation found | in first place | in the top 5 | all of them in the top 5 |
 |---|---|---|---|
-| **agent-memory 0.2.0** | 90.9% | 98.1% | 88.9% |
+| **agent-memory 0.3.0, with its local reranker** | 97.0% | 99.8% | 96.6% |
+| **agent-memory 0.3.0, as it comes** | 90.9% | 98.1% | 88.9% |
 | MemPalace, hybrid v4 (424 questions) | 90.1% | 98.3% | 88.7% |
 | agentmemory 0.9.40, words only | 87.2% | 97.4% | 87.0% |
 | Plain Postgres full-text search | 68.3% | 93.4% | 76.4% |
 
-So we are level with the best of those, not ahead. Systems that pay for embeddings report up to 95.5% in the last column. On LoCoMo, a second benchmark, version 0.2.0 hardly improved. How everything was run, including where it does badly, is in [evals](evals/README.md).
+The best result we have found published is 100% and 96.0% in the last two columns, by a system that pays for embeddings and reranking. With the reranker we are level with that, for free: one question behind in the one, two or three ahead in the other. As it comes, without the reranker, search is level with the best free systems. All of this is in English. How everything was run, including where it does badly, is in [evals](evals/README.md).
 
 **Real agents.** Claude Code saved a decision through its hooks, and a new session elsewhere answered from it with every tool switched off. The real Codex program received the same memory and saved its own turn, with a stand-in for OpenAI's model.
 

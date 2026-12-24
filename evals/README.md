@@ -1,6 +1,6 @@
 # Evaluation
 
-Three questions: does search find the right conversation, does the agent then answer better, and does memory keep quiet when it has nothing to add? Version 0.2.0, 24 December 2026.
+Three questions: does search find the right conversation, does the agent then answer better, and does memory keep quiet when it has nothing to add? Versions 0.2.0 and 0.3.0, 24 December 2026.
 
 The data is [LongMemEval-S](https://huggingface.co/datasets/xiaowu0162/longmemeval-cleaned) (cleaned version, MIT). Each question comes with about 50 conversations, of which one to six hold the answer. The 30 questions without an answer are left out, which leaves 470 questions over 116,726 turns.
 
@@ -12,12 +12,14 @@ The data is [LongMemEval-S](https://huggingface.co/datasets/xiaowu0162/longmemev
 npx tsx evals/longmemeval.ts longmemeval_s_cleaned.json --db postgres://...
 ```
 
-No model is called. *any@k*: at least one of the right conversations is among the first k. *all@k*: every one of them is. In percent:
+That is search as it comes, and no model is called. With the [free local reranker](../docs/self-hosting.md#better-search-with-a-local-model), which is off unless you switch it on, add `--rerank <folder>`. *any@k*: at least one of the right conversations is among the first k. *all@k*: every one of them is. In percent:
 
 | | any@1 | any@5 | all@5 | all@10 |
 |---|---|---|---|---|
-| **agent-memory 0.2.0** | 90.9 | 98.1 | 88.9 | 95.7 |
-| agent-memory 0.2.0, untouched | 89.3 | 97.8 | 88.8 | 95.5 |
+| **agent-memory 0.3.0, reranker on** | 97.0 | 99.8 | 96.6 | 98.9 |
+| agent-memory 0.3.0, reranker on, untouched | 97.3 | 99.6 | 95.5 | 98.7 |
+| **agent-memory 0.2.0 and 0.3.0** | 90.9 | 98.1 | 88.9 | 95.7 |
+| agent-memory 0.2.0 and 0.3.0, untouched | 89.3 | 97.8 | 88.8 | 95.5 |
 | agent-memory 0.1.0 | 86.0 | 97.2 | 86.0 | 91.7 |
 | Plain Postgres full text | 68.3 | 93.4 | 76.4 | 90.2 |
 
@@ -29,7 +31,8 @@ All rows are scored by the same rule on the same questions, from the ranking eac
 
 | | any@1 | any@5 | all@5 | all@10 | Needs | Ranking from |
 |---|---|---|---|---|---|---|
-| **agent-memory 0.2.0** | 90.9 | 98.1 | 88.9 | 95.7 | nothing | our run |
+| **agent-memory 0.3.0, reranker on** | 97.0 | 99.8 | 96.6 | 98.9 | a local neural model | our run |
+| **agent-memory 0.2.0 and 0.3.0** | 90.9 | 98.1 | 88.9 | 95.7 | nothing | our run |
 | [MemPalace](https://github.com/MemPalace/mempalace) hybrid v4, 424 questions | 90.1 | 98.3 | 88.7 | 95.8 | a local neural model | its published file |
 | MemPalace hybrid v4 + reranking by an LLM | 81.1 | 99.4 | 90.0 | 96.4 | an LLM call per search | its published file |
 | [agentmemory](https://github.com/rohitg00/agentmemory) 0.9.40, words only | 87.2 | 97.4 | 87.0 | 92.6 | nothing | our run |
@@ -37,13 +40,22 @@ All rows are scored by the same rule on the same questions, from the ranking eac
 | MemPalace raw | 81.7 | 96.6 | 85.7 | 93.4 | a local neural model | its published file; the first 126 questions of our run gave the same results |
 | agentmemory's grep baseline | 71.9 | 88.7 | 72.1 | 81.7 | nothing | our run |
 
-Published by others and not checked by us, any@5 / all@5: [gbrain](https://github.com/garrytan/gbrain) with paid embeddings and reranking 99.8 / 95.5, without reranking 98.7 / 93.4; [Uteke](https://github.com/codecoradev/uteke) with a local neural model 98.3 / 87.9. We found no comparable retrieval numbers for Mem0, Zep, Hindsight or Supermemory. They publish answer scores, which depend on the model that answers as much as on the memory. More in the [notes](../research_notes/Portable%20agent%20memory%20system/benchmark_comparison.md).
+Published by others and not checked by us, any@5 / all@5: [gbrain](https://github.com/garrytan/gbrain) with paid embeddings and reranking 99.8 / 95.5, later recounted as 100 / 96.0, without reranking 98.7 / 93.4, later 92.3 for the second; [Uteke](https://github.com/codecoradev/uteke) with a local neural model 98.3 / 87.9. We found no comparable retrieval numbers for Mem0, Zep, Hindsight or Supermemory. They publish answer scores, which depend on the model that answers as much as on the memory. More in the [notes](../research_notes/Portable%20agent%20memory%20system/benchmark_comparison.md).
 
 How to read this:
 
-- Among systems that call no paid model, we are level with the best. Differences of one or two points are noise: one point is five questions.
-- With paid embeddings, gbrain finds more. You can set `AGENT_MEMORY_EMBED` to use a paid model here; we have not measured that.
+- With the reranker on, 454 of the 470 questions have every right conversation in the top five. The best we have found published is gbrain with paid embeddings and a paid reranker: 449 at first, and 451 or 452 in [its recount of October 2026](https://github.com/garrytan/gbrain-evals/blob/main/docs/benchmarks/2026-10-04-longmemeval-opaque-followups.md). For at least one right conversation it has 470 where we have 469. That is a tie, and ours is free.
+- In this dataset the ids of the conversations with the answer begin with `answer_`, which gave them away to some systems. Ours never searches or shows an id, and 23 questions run again with the ids hidden gave the same order.
+- Without it, we are level with the best of those that call no paid model. Differences of one or two points are noise: one point is five questions.
+- The reranker was chosen on the tuning questions, but we looked at the total of the *untouched* ones several times on the way. That can flatter a result a little.
+- The run waited for the reranker however long it took. The product gives it six seconds and answers without it after that. One search at a time on an Apple M4 took 1.7 to 3.3 seconds. In the run two at a time shared the chip with other work, and half took more than eight.
 - Several of these systems, ours included, were tuned on questions from this dataset.
+
+### How the reranker was chosen
+
+all@5 on the 246 tuning questions, with an offline copy of the ranking: 90.2 without one, 94.3 to 95.5 with the MiniLM models of 2021, 95.5 to 95.9 with `ettin-reranker` in its two smallest sizes, 97.2 to 97.6 with its 68-million size, and no more with the next one up. Larger models of other makers were too slow for a laptop.
+
+It reads the best 60 results, at most three of one conversation, each with its date and what the user said just before. Its score is added to ours. A bonus for variety, other ways to cut the text and reserved places for dated turns gained nothing.
 
 ### On other data
 
@@ -54,7 +66,9 @@ How to read this:
 | [LoCoMo](https://github.com/snap-research/locomo), 1,535 questions: all@5 | 79.4 | 80.7 | -0.1 to +2.8 |
 | LoCoMo: any@1 | 68.1 | 68.2 | -1.8 to +2.0 |
 
-BEAM is built to be hard and most right turns are still missed. LoCoMo hardly moved. agentmemory reports 80.8 for all@5 there, so we are level. These two were run on an offline copy of the ranking formula, which gave the product's own LongMemEval results to within a point.
+The reranker on every fourth LoCoMo question (384), before and after: any@1 70.8 to 84.6, any@5 91.7 to 96.1, all@5 80.5 to 87.0. These questions were not all untouched: that it reads the date and the message before was decided partly on them, and gave the last few points.
+
+BEAM is built to be hard and most right turns are still missed. LoCoMo hardly moved. agentmemory reports 80.8 for all@5 there, so we are level. These were run on an offline copy of the ranking formula, which gave the product's own LongMemEval results to within a point.
 
 ## Does the agent answer better?
 
@@ -64,7 +78,7 @@ npx tsx evals/answers.ts longmemeval_s_cleaned.json --answer found.jsonl --n 999
 npx tsx evals/answers.ts longmemeval_s_cleaned.json --grade found.jsonl --n 999
 ```
 
-Claude Haiku 5.5 gets what one recall returns, about 1,460 tokens, and answers. Claude Sonnet 5.6 grades. The 224 untouched questions:
+This was measured with 0.2.0 and without the reranker, and not repeated since. Claude Haiku 5.5 gets what one recall returns, about 1,460 tokens, and answers. Claude Sonnet 5.6 grades. The 224 untouched questions:
 
 | Right answers, in percent | Questions | No memory | 0.1.0 | **0.2.0** | The right conversations in full |
 |---|---|---|---|---|---|

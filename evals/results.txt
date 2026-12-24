@@ -1,3 +1,41 @@
+agent-memory 0.3.0, 24 December 2026: npx tsx evals/longmemeval.ts longmemeval_s_cleaned.json --at 2 --rerank <folder> --save <file>
+On an Apple M4 laptop that was busy with other work, and two searches at a time shared its graphics chip, so the times are far from what one search takes.
+The same version without --rerank gave the numbers of 0.2.0 below, for every group of questions.
+
+470 of 470 questions, 116726 turns, 3543 s in this process, reranked with cross-encoder/ettin-reranker-68m-v1
+
+share of questions (%)              n    any@1  any@3  any@5 any@10    all@1  all@3  all@5 all@10
+
+agent-memory
+  all questions                  470     97.0   99.6   99.8  100.0     34.9   89.1   96.6   98.9
+  used for tuning                246     96.7   99.6  100.0  100.0     35.8   90.7   97.6   99.2
+  never used for tuning          224     97.3   99.6   99.6  100.0     33.9   87.5   95.5   98.7
+  temporal-reasoning             127     95.3   99.2   99.2  100.0     15.0   83.5   90.6   97.6
+  multi-session                  121     98.3  100.0  100.0  100.0      0.0   76.0   96.7   98.3
+  knowledge-update                72     98.6  100.0  100.0  100.0      0.0  100.0  100.0  100.0
+  single-session-user             64    100.0  100.0  100.0  100.0    100.0  100.0  100.0  100.0
+  single-session-assistant        56    100.0  100.0  100.0  100.0    100.0  100.0  100.0  100.0
+  single-session-preference       30     83.3   96.7  100.0  100.0     83.3   96.7  100.0  100.0
+
+plain Postgres full text
+  all questions                  470     67.9   87.9   92.3   97.2     21.7   61.9   75.3   89.8
+  used for tuning                246     68.3   89.8   93.5   98.0     23.6   66.7   78.9   91.9
+  never used for tuning          224     67.4   85.7   91.1   96.4     19.6   56.7   71.4   87.5
+  temporal-reasoning             127     65.4   82.7   87.4   96.1      5.5   45.7   59.8   81.9
+  multi-session                  121     68.6   92.6   95.9  100.0      0.0   42.1   63.6   86.8
+  knowledge-update                72     80.6   98.6  100.0  100.0      0.0   79.2   91.7   98.6
+  single-session-user             64     68.8   87.5   95.3  100.0     68.8   87.5   95.3  100.0
+  single-session-assistant        56     69.6   89.3   92.9   96.4     69.6   89.3   92.9   96.4
+  single-session-preference       30     40.0   63.3   73.3   80.0     40.0   63.3   73.3   80.0
+
+unasked, as the hooks do before every prompt (at most 500 tokens):
+  a question about this history: brought up the right conversation   76.2 %
+  a question about someone else's: spoke up   14.0 %, 424 tokens on average
+  a long prompt from someone else's: spoke up    6.4 %
+
+recall latency ms: p50 8232, p95 26698; text returned: median 3128 tokens
+
+
 agent-memory 0.2.0, 24 December 2026: npx tsx evals/longmemeval.ts longmemeval_s_cleaned.json --at 8 --db postgres://...
 The laptop was busy with other work, so the times are only a rough guide.
 
