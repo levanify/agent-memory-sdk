@@ -7,8 +7,8 @@ import { bodyLimit } from 'hono/body-limit';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import { HTTPException } from 'hono/http-exception';
 import { z } from 'zod';
-import { ClientInput, EventInput, FactInput, FactKind, FactStatus, MemoryError, SavedRecord, SpaceName } from '../types.js';
-import type { Principal } from '../core/accounts.js';
+import { BriefQuery, ClientChange, ClientInput, EventInput, FactChange, FactInput, FactsQuery, ImportInput, MemoryError, PageQuery, RecallQuery, SessionsQuery } from '../types.js';
+import type { Principal, TokenKind } from '../core/accounts.js';
 import type { Memory } from '../core/engine.js';
 import type { Service } from '../core/service.js';
 import { VERSION } from '../version.js';
@@ -35,15 +35,13 @@ const MB = 1024 * 1024;
 const MAX_AT_ONCE = 4;
 const MAX_WAITING = 60;
 
+/** Where each kind of token works: one a chat app got through OAuth only for MCP, a dashboard session only as its cookie. */
+const WORKS_AT: Record<TokenKind, ('api' | 'dashboard' | 'mcp')[]> = { static: ['api', 'mcp'], session: ['dashboard'], access: ['mcp'] };
+const bearerToken = (c: Context): string | undefined => c.req.header('authorization')?.match(/^Bearer\s+(\S+)$/i)?.[1];
+
 type Env = { Variables: { who: Principal & { viaCookie: boolean }; memory: Memory } };
 
-const Page = { limit: z.coerce.number().int().min(1).max(500).optional(), offset: z.coerce.number().int().min(0).optional() };
-const FactsQuery = z.object({ status: FactStatus.optional(), kind: FactKind.optional(), space: SpaceName.optional(), project: z.string().optional(), q: z.string().optional(), ...Page });
-const SessionsQuery = z.object({ platform: z.string().optional(), space: SpaceName.optional(), ...Page });
-const SessionRef = z.object({ platform: z.string().min(1), session: z.string().min(1), ...Page });
-const Revision = z.object({ text: z.string().optional(), kind: FactKind.optional(), project: z.string().trim().min(1).max(200).nullable().optional(), status: z.enum(['active', 'archived']).optional() });
-const ClientChange = z.object({ name: z.string().trim().min(1).max(80).optional(), writeSpace: SpaceName.optional(), readSpaces: z.array(SpaceName).min(1).max(20).optional(), muted: z.boolean().optional() });
-const Import = z.object({ platform: z.string().trim().min(1).max(200), space: SpaceName.optional(), events: z.array(EventInput).max(100).default([]), facts: z.array(FactInput).max(500).default([]), records: z.array(SavedRecord).max(500).default([]) });
+const SessionRef = PageQuery.extend({ platform: z.string().min(1), session: z.string().min(1) });
 
 export async function createApp(o: HttpOptions): Promise<Hono<Env>> {
   const { service } = o;
@@ -89,7 +87,7 @@ export async function createApp(o: HttpOptions): Promise<Hono<Env>> {
   app.post('/v1/login', async (c) => {
     sameOrigin(c);
     slowDown(address(c));
-    const { key } = z.object({ key: z.string().trim().min(1).max(200) }).parse(await c.req.json());
+    const { key } = await body(c, z.object({ key: z.string().trim().min(1).max(200) }));
     const user = await accounts.userByOwnerKey(key);
     if (!user) throw new MemoryError('unauthorized', 'That key is not right.');
     const s = await accounts.ownerSession(user.userId, 'dashboard');
@@ -107,13 +105,11 @@ export async function createApp(o: HttpOptions): Promise<Hono<Env>> {
   // -- everything else needs a token
 
   app.use('/v1/*', async (c, next) => {
-    const header = c.req.header('authorization');
-    const bearer = header?.match(/^Bearer\s+(\S+)$/i)?.[1];
+    const bearer = bearerToken(c);
     const cookie = bearer ? undefined : getCookie(c, COOKIE);
     const token = bearer ?? cookie;
     const who = token ? await accounts.principal(token) : null;
-    // A token a chat app got through OAuth is for the MCP endpoint only, and a dashboard session only for its cookie.
-    if (!who || who.kind === 'access' || (who.kind === 'session') !== (cookie !== undefined)) throw new MemoryError('unauthorized', 'Sign in, or send a valid token.');
+    if (!who || !WORKS_AT[who.kind].includes(cookie ? 'dashboard' : 'api')) throw new MemoryError('unauthorized', 'Sign in, or send a valid token.');
     if (cookie && !['GET', 'HEAD'].includes(c.req.method)) sameOrigin(c);
     c.set('who', { ...who, viaCookie: cookie !== undefined });
     c.set('memory', service.memory(who));
@@ -144,14 +140,14 @@ export async function createApp(o: HttpOptions): Promise<Hono<Env>> {
 
   app.get('/v1/me', async (c) => c.json({ name: await accounts.userName(c.var.who.userId), role: c.var.who.role, clientId: c.var.who.clientId }));
   app.post('/v1/events', async (c) => c.json(await c.var.memory.ingest((await body(c, z.object({ events: z.array(EventInput).min(1).max(100) }))).events)));
-  app.get('/v1/brief', async (c) => c.json(await c.var.memory.brief(c.req.query() as never)));
-  app.post('/v1/recall', async (c) => c.json(await c.var.memory.recall(await body(c, z.any()))));
+  app.get('/v1/brief', async (c) => c.json(await c.var.memory.brief(query(c, BriefQuery))));
+  app.post('/v1/recall', async (c) => c.json(await c.var.memory.recall(await body(c, RecallQuery))));
   app.get('/v1/items/:id', async (c) => c.json(await c.var.memory.open(c.req.param('id'))));
 
   app.get('/v1/facts', async (c) => c.json(await c.var.memory.facts(query(c, FactsQuery))));
-  app.post('/v1/facts', async (c) => c.json({ fact: await c.var.memory.remember(await body(c, z.any())) }));
+  app.post('/v1/facts', async (c) => c.json({ fact: await c.var.memory.remember(await body(c, FactInput)) }));
   app.post('/v1/facts/:id/archive', async (c) => c.json({ fact: await c.var.memory.archive(c.req.param('id')) }));
-  app.patch('/v1/facts/:id', async (c) => c.json({ fact: await c.var.memory.revise(c.req.param('id'), await body(c, Revision)) }));
+  app.patch('/v1/facts/:id', async (c) => c.json({ fact: await c.var.memory.revise(c.req.param('id'), await body(c, FactChange)) }));
   app.delete('/v1/facts/:id', async (c) => c.json(await c.var.memory.eraseFact(c.req.param('id'), c.req.query('sources') === 'true')));
 
   app.get('/v1/sessions', async (c) => c.json(await c.var.memory.sessions(query(c, SessionsQuery))));
@@ -162,13 +158,17 @@ export async function createApp(o: HttpOptions): Promise<Hono<Env>> {
   app.get('/v1/clients', async (c) => c.json({ clients: await accounts.listClients(owner(c).userId) }));
   app.post('/v1/clients', async (c) => c.json(await accounts.addClient(owner(c).userId, await body(c, ClientInput))));
   app.patch('/v1/clients/:id', async (c) => c.json({ client: await accounts.updateClient(owner(c).userId, c.req.param('id'), await body(c, ClientChange)) }));
-  app.delete('/v1/clients/:id', async (c) => c.json({ client: await accounts.updateClient(owner(c).userId, c.req.param('id'), { revoked: true }) }));
+  app.delete('/v1/clients/:id', async (c) => c.json({ client: await accounts.revokeClient(owner(c).userId, c.req.param('id')) }));
 
   app.get('/v1/stats', async (c) => c.json(await service.stats(owner(c).userId)));
   app.post('/v1/consolidate', async (c) => {
     const { userId } = owner(c);
     if (!service.canDistil) throw new MemoryError('invalid', 'No model is set up. Set AGENT_MEMORY_LLM; until then memory keeps and finds every turn, but writes no facts of its own.');
-    const r = await service.distil(userId).catch((e: Error) => { throw new MemoryError('conflict', e.message); });
+    const r = await service.distil(userId).catch((e: Error) => {
+      // Usually the model or its settings, and the user is the one who can fix those.
+      o.log?.(`distilling failed for user ${userId}: ${e.stack ?? e.message}`);
+      throw new MemoryError('conflict', e.message);
+    });
     if (!r) throw new MemoryError('conflict', 'Already being distilled. Try again in a minute.');
     return c.json(r);
   });
@@ -189,7 +189,7 @@ export async function createApp(o: HttpOptions): Promise<Hono<Env>> {
   });
   app.post('/v1/import', async (c) => {
     owner(c);
-    const b = await body(c, Import);
+    const b = await body(c, ImportInput);
     const from = { platform: b.platform, space: b.space };
     const result = b.events.length ? await c.var.memory.ingest(b.events, from) : { stored: 0, duplicates: 0, erased: 0 };
     const back = b.records.length ? await c.var.memory.restore(b.records) : null;
@@ -210,9 +210,9 @@ export async function createApp(o: HttpOptions): Promise<Hono<Env>> {
   const resource = `${o.origin}/mcp`;
   const mcp = createMcpHandler(({ authInfo }) => mcpServer(service.memory(authInfo!.extra!.who as Principal)), { onerror: (e) => o.log?.(`mcp: ${e.message}`) });
   app.all('/mcp', async (c) => {
-    const token = c.req.header('authorization')?.match(/^Bearer\s+(\S+)$/i)?.[1];
+    const token = bearerToken(c);
     const who = token ? await accounts.principal(token) : null;
-    if (!who || (who.resource !== null && who.resource !== resource)) {
+    if (!who || !WORKS_AT[who.kind].includes('mcp') || (who.resource !== null && who.resource !== resource)) {
       return c.json({ error: { code: 'unauthorized', message: 'Sign in to connect.' } }, 401, { 'www-authenticate': bearerChallenge(o.origin, token ? 'invalid_token' : undefined) });
     }
     const authInfo: AuthInfo = { token: token!, clientId: who.appId ?? who.clientId, scopes: ['memory'], extra: { who } };

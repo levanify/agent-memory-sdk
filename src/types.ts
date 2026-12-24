@@ -101,6 +101,16 @@ export const SavedRecord = z.discriminatedUnion('type', [
 ]);
 export type SavedRecord = z.input<typeof SavedRecord>;
 
+/** What the user can change about a fact. `status: 'active'` confirms, restores or settles a dispute in its favour. */
+export const FactChange = z.object({
+  text: z.string().optional(),
+  kind: FactKind.optional(),
+  /** Null clears it. */
+  project: Project.nullable().optional(),
+  status: z.enum(['active', 'archived']).optional(),
+}).refine((c) => c.status !== 'archived' || (c.text ?? c.kind ?? c.project) === undefined, 'change a fact or archive it, not both at once');
+export type FactChange = z.input<typeof FactChange>;
+
 export interface Fact {
   id: string;
   text: string;
@@ -234,6 +244,39 @@ export const ClientInput = z.object({
   readSpaces: z.array(SpaceName).min(1).max(20).optional(),
 });
 export type ClientInput = z.input<typeof ClientInput>;
+
+export const ClientChange = z.object({ name: ClientInput.shape.name.optional(), writeSpace: SpaceName.optional(), readSpaces: ClientInput.shape.readSpaces, muted: z.boolean().optional() });
+export type ClientChange = z.input<typeof ClientChange>;
+
+const Page = { limit: z.coerce.number().int().min(1).max(500).optional(), offset: z.coerce.number().int().min(0).optional() };
+export const PageQuery = z.object(Page);
+export type PageQuery = z.output<typeof PageQuery>;
+export const FactsQuery = z.object({ status: FactStatus.optional(), kind: FactKind.optional(), space: SpaceName.optional(), project: Project.optional(), q: z.string().optional(), ...Page });
+export type FactsQuery = z.output<typeof FactsQuery>;
+export const SessionsQuery = z.object({ platform: Id.optional(), space: SpaceName.optional(), ...Page });
+export type SessionsQuery = z.output<typeof SessionsQuery>;
+
+/** History from elsewhere. `events` and `facts` come in as an agent's word at most; `records` are lines of our own export, put back as they were. */
+export const ImportInput = z.object({
+  platform: Id, space: SpaceName.optional(),
+  events: z.array(EventInput).max(100).default([]), facts: z.array(FactInput).max(500).default([]), records: z.array(SavedRecord).max(500).default([]),
+});
+export type ImportInput = z.input<typeof ImportInput>;
+export type ImportResult = IngestResult & { facts: number };
+
+/** One record in full, with what surrounds it. */
+export type Item =
+  | { type: 'fact'; fact: Fact; sources: EventRecord[] }
+  | { type: 'event'; event: EventRecord; before: EventRecord[]; after: EventRecord[] };
+
+export interface ErasureReceipt {
+  events: number;
+  facts: number;
+  /** Turns that stayed and will be distilled again. */
+  requeued: number;
+  /** Ids of the connections that may already have read what is gone. */
+  readBy: string[];
+}
 
 export interface Stats {
   events: number;

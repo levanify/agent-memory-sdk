@@ -1,6 +1,6 @@
 /** People, their connections and tokens. Runs before a request's user is known, so as the database owner. */
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
-import { ClientInput, DEFAULT_SPACE, MemoryError, SpaceName, type Client } from '../types.js';
+import { ClientChange, ClientInput, DEFAULT_SPACE, MemoryError, SpaceName, type Client } from '../types.js';
 import type { Db, Sql } from './db.js';
 
 /** Who is asking. Everything the engine allows or refuses follows from this. */
@@ -14,6 +14,9 @@ export interface Principal {
   /** null: every space. Only the owner has that. */
   readSpaces: string[] | null;
 }
+
+/** static: the owner key or a connection's key. session: the dashboard. access: given to an app through OAuth. */
+export type TokenKind = 'static' | 'session' | 'access';
 
 export const hashToken = (token: string): string => createHash('sha256').update(token).digest('hex');
 const newToken = (kind: string): string => `am_${kind}_${randomBytes(32).toString('base64url')}`;
@@ -100,7 +103,7 @@ export class Accounts {
   // -- tokens
 
   /** Resolve a bearer token. `resource` is what an OAuth token was issued for. */
-  async principal(token: string): Promise<(Principal & { kind: 'static' | 'session' | 'access'; resource: string | null; appId: string | null; expiresAt: Date | null }) | null> {
+  async principal(token: string): Promise<(Principal & { kind: TokenKind; resource: string | null; appId: string | null; expiresAt: Date | null }) | null> {
     // The owner key works as a token too, so the command line needs no session of its own.
     if (token.startsWith('am_owner_')) {
       const user = await this.userByOwnerKey(token);
@@ -108,7 +111,7 @@ export class Accounts {
       const id = await this.db.adminTx((sql) => ownerClient(sql, user.userId, 'command line'));
       return { userId: user.userId, clientId: id, role: 'owner', channel: 'owner', platform: 'agent-memory', writeSpace: DEFAULT_SPACE, readSpaces: null, kind: 'static', resource: null, appId: null, expiresAt: null };
     }
-    const { rows } = await this.db.admin.query<ClientRow & { kind: 'static' | 'session' | 'access'; resource: string | null; app_id: string | null; expires_at: Date | null }>(
+    const { rows } = await this.db.admin.query<ClientRow & { kind: TokenKind; resource: string | null; app_id: string | null; expires_at: Date | null }>(
       `select c.*, t.kind, t.resource, t.app_id, t.expires_at from tokens t join clients c on c.id = t.client_id
         where t.hash = $1 and t.kind <> 'refresh' and (t.expires_at is null or t.expires_at > now()) and c.revoked_at is null`,
       [hashToken(token)]);
@@ -152,18 +155,26 @@ export class Accounts {
     });
   }
 
-  async updateClient(userId: string, id: string, change: { name?: string; writeSpace?: string; readSpaces?: string[]; muted?: boolean; revoked?: true }): Promise<Client> {
-    const writeSpace = change.writeSpace === undefined ? null : SpaceName.parse(change.writeSpace);
-    const readSpaces = change.readSpaces === undefined ? null : change.readSpaces.map((s) => SpaceName.parse(s));
+  async updateClient(userId: string, id: string, input: ClientChange): Promise<Client> {
+    const change = ClientChange.parse(input);
     const { rows } = await this.db.admin.query<ClientRow>(
       `update clients set name = coalesce($3, name), write_space = coalesce($4, write_space), read_spaces = coalesce($5::text[], read_spaces),
-         muted_at = case when $6::boolean is null then muted_at when $6 then coalesce(muted_at, now()) else null end,
-         revoked_at = case when $7::boolean then coalesce(revoked_at, now()) else revoked_at end
+         muted_at = case when $6::boolean is null then muted_at when $6 then coalesce(muted_at, now()) else null end
        where user_id = $1 and id::text = $2 and role = 'agent' returning *`,
-      [userId, id, change.name ?? null, writeSpace, readSpaces, change.muted ?? null, change.revoked ?? false]);
+      [userId, id, change.name ?? null, change.writeSpace ?? null, change.readSpaces ?? null, change.muted ?? null]);
     if (!rows[0]) throw new MemoryError('not_found', 'No such connection.');
-    if (change.revoked) await this.db.admin.query('delete from tokens where client_id = $1', [rows[0].id]);
     return toClient(rows[0]);
+  }
+
+  /** For good. What it wrote stays. */
+  async revokeClient(userId: string, id: string): Promise<Client> {
+    return this.db.adminTx(async (sql) => {
+      const { rows } = await sql.query<ClientRow>(
+        `update clients set revoked_at = coalesce(revoked_at, now()) where user_id = $1 and id::text = $2 and role = 'agent' returning *`, [userId, id]);
+      if (!rows[0]) throw new MemoryError('not_found', 'No such connection.');
+      await sql.query('delete from tokens where client_id = $1', [rows[0].id]);
+      return toClient(rows[0]);
+    });
   }
 
   async spaces(userId: string): Promise<string[]> {

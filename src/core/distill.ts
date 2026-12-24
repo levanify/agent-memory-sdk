@@ -12,7 +12,7 @@ import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { FactKind, MAX_FACT_CHARS, TRUST } from '../types.js';
 import type { Db, Sql } from './db.js';
-import { wordPrefix } from './access.js';
+import { heard, wordPrefix } from './access.js';
 import { closeFacts, factKey, insertFact, wasErased } from './engine.js';
 import { EVENT_COLUMNS, type EventRow } from './records.js';
 import { RejectedInput, UnusableAnswer, type Distiller, type Usage } from './models.js';
@@ -26,8 +26,7 @@ const MAX_BATCHES = 50;
 /** So many failed calls without one that worked: it is the model or its settings, not the turns. */
 const GIVE_UP_AFTER = 10;
 
-/** Turns and facts of a muted connection are not read. They wait, in case it is unmuted. */
-const heard = (alias: string, muted: number) => `(${alias}.client_id is null or ${alias}.client_id::text <> all($${muted}::text[]))`;
+/** Turns and facts of a muted connection are not read. They wait, in case it is unmuted. This says it across users. */
 const unmuted = (alias: string) => `not exists (select 1 from clients c where c.id = ${alias}.client_id and c.muted_at is not null)`;
 
 /** When a user's pending turns are worth a call. */

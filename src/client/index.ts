@@ -3,8 +3,8 @@
  * and `conversation`, which adds memory to any loop in one call. No runtime dependencies.
  */
 import type {
-  BriefQuery, BriefResult, Client, ClientInput, EventInput, EventRecord, Fact, FactInput, FactKind, FactStatus,
-  IngestResult, RecallQuery, RecallResult, SessionSummary, Stats, SavedRecord,
+  BriefQuery, BriefResult, Client, ClientChange, ClientInput, ErasureReceipt, EventInput, EventRecord, Fact, FactChange, FactInput, FactsQuery,
+  ImportInput, ImportResult, IngestResult, Item, PageQuery, RecallQuery, RecallResult, SessionsQuery, SessionSummary, Stats,
 } from '../types.js';
 
 export type * from '../types.js';
@@ -16,12 +16,6 @@ export interface MemoryClientOptions {
   /** Per request. */
   timeoutMs?: number;
 }
-
-export type Item =
-  | { type: 'fact'; fact: Fact; sources: EventRecord[] }
-  | { type: 'event'; event: EventRecord; before: EventRecord[]; after: EventRecord[] };
-
-export interface ErasureReceipt { events: number; facts: number; requeued: number; readBy: string[] }
 
 /** The server said no. A server that could not be reached throws whatever fetch throws. */
 export class MemoryHttpError extends Error {
@@ -57,20 +51,20 @@ export class MemoryClient {
   }
   /** Hide a fact from every agent. The user can restore it. */
   async archive(id: string): Promise<Fact> { return (await this.json<{ fact: Fact }>('POST', `/v1/facts/${seg(id)}/archive`)).fact; }
-  listFacts(filter: { status?: FactStatus; kind?: FactKind; space?: string; project?: string; q?: string; limit?: number; offset?: number } = {}): Promise<{ facts: Fact[]; total: number }> {
+  listFacts(filter: FactsQuery = {}): Promise<{ facts: Fact[]; total: number }> {
     return this.json('GET', `/v1/facts${search(filter)}`);
   }
-  sessions(filter: { platform?: string; space?: string; limit?: number; offset?: number } = {}): Promise<{ sessions: SessionSummary[]; total: number }> {
+  sessions(filter: SessionsQuery = {}): Promise<{ sessions: SessionSummary[]; total: number }> {
     return this.json('GET', `/v1/sessions${search(filter)}`);
   }
   /** Oldest first, 200 at a time unless `limit` says otherwise. */
-  async sessionEvents(platform: string, session: string, page: { limit?: number; offset?: number } = {}): Promise<EventRecord[]> {
+  async sessionEvents(platform: string, session: string, page: PageQuery = {}): Promise<EventRecord[]> {
     return (await this.json<{ events: EventRecord[] }>('GET', `/v1/sessions/events${search({ platform, session, ...page })}`)).events;
   }
 
   // What only the user may do, with an owner token.
 
-  async updateFact(id: string, change: { text?: string; kind?: FactKind; project?: string | null; status?: 'active' | 'archived' }): Promise<Fact> {
+  async updateFact(id: string, change: FactChange): Promise<Fact> {
     return (await this.json<{ fact: Fact }>('PATCH', `/v1/facts/${seg(id)}`, change)).fact;
   }
   eraseFact(id: string, options: { sources?: boolean } = {}): Promise<ErasureReceipt> { return this.json('DELETE', `/v1/facts/${seg(id)}${search(options)}`); }
@@ -79,14 +73,14 @@ export class MemoryClient {
   async clients(): Promise<Client[]> { return (await this.json<{ clients: Client[] }>('GET', '/v1/clients')).clients; }
   /** The token is shown this once. */
   createClient(input: ClientInput): Promise<{ client: Client; token: string }> { return this.json('POST', '/v1/clients', input); }
-  async updateClient(id: string, change: { name?: string; writeSpace?: string; readSpaces?: string[]; muted?: boolean }): Promise<Client> {
+  async updateClient(id: string, change: ClientChange): Promise<Client> {
     return (await this.json<{ client: Client }>('PATCH', `/v1/clients/${seg(id)}`, change)).client;
   }
   async revokeClient(id: string): Promise<Client> { return (await this.json<{ client: Client }>('DELETE', `/v1/clients/${seg(id)}`)).client; }
   stats(): Promise<Stats> { return this.json('GET', '/v1/stats'); }
   consolidate(): Promise<{ events: number; facts: number }> { return this.json('POST', '/v1/consolidate'); }
   async export(format: 'jsonl' | 'markdown' = 'jsonl'): Promise<string> { return (await this.send('GET', `/v1/export${search({ format })}`)).text(); }
-  import(data: { platform: string; space?: string; events?: EventInput[]; facts?: FactInput[]; records?: SavedRecord[] }): Promise<IngestResult & { facts: number }> {
+  import(data: ImportInput): Promise<ImportResult> {
     return this.json('POST', '/v1/import', data);
   }
 

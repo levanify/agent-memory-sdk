@@ -1,7 +1,7 @@
 /** Everything a running server needs, wired together, plus the one background loop. */
 import type { Stats } from '../types.js';
 import { Accounts, type Principal } from './accounts.js';
-import { openDb, type Db } from './db.js';
+import { openDb, type Db, type Sql } from './db.js';
 import { DistillWorker, type DistillResult } from './distill.js';
 import { Memory } from './engine.js';
 import { builtIn, embedRows } from './meaning.js';
@@ -82,13 +82,17 @@ export class Service {
   }
 
   async stats(userId: string): Promise<Stats> {
-    const one = async <T>(text: string): Promise<T[]> => (await this.db.admin.query<T>(text, [userId])).rows;
-    const [events] = await one<{ n: number; sessions: number; pending: number }>(
+    const ask = (sql: Sql) => async <T>(text: string): Promise<T[]> => (await sql.query<T>(text, [userId])).rows;
+    const { events, facts, platforms, usage } = await this.db.asUser(userId, async (sql) => {
+      const one = ask(sql);
+      const [events] = await one<{ n: number; sessions: number; pending: number }>(
       `select count(*)::int as n, count(distinct (platform, session))::int as sessions, count(*) filter (where distilled_at is null)::int as pending from events where user_id = $1`);
-    const facts = await one<{ status: keyof Stats['facts']; n: number }>('select status, count(*)::int as n from facts where user_id = $1 group by status');
-    const platforms = await one<{ platform: string; events: number; last_at: Date }>('select platform, count(*)::int as events, max(at) as last_at from events where user_id = $1 group by platform order by 2 desc');
-    const [usage] = await one<{ calls: number; i: number; o: number }>(`select calls, input_tokens::float as i, output_tokens::float as o from model_usage where user_id = $1 and month = date_trunc('month', now())::date`);
-    const [work] = await one<{ last_error: string | null }>('select last_error from distilling where user_id = $1');
+      const facts = await one<{ status: keyof Stats['facts']; n: number }>('select status, count(*)::int as n from facts where user_id = $1 group by status');
+      const platforms = await one<{ platform: string; events: number; last_at: Date }>('select platform, count(*)::int as events, max(at) as last_at from events where user_id = $1 group by platform order by 2 desc');
+      const [usage] = await one<{ calls: number; i: number; o: number }>(`select calls, input_tokens::float as i, output_tokens::float as o from model_usage where user_id = $1 and month = date_trunc('month', now())::date`);
+      return { events, facts, platforms, usage };
+    });
+    const [work] = await ask(this.db.admin)<{ last_error: string | null }>('select last_error from distilling where user_id = $1');
     return {
       events: events!.n, sessions: events!.sessions, pending: events!.pending,
       facts: { active: 0, superseded: 0, disputed: 0, archived: 0, ...Object.fromEntries(facts.map((f) => [f.status, f.n])) },
