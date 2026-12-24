@@ -82,6 +82,7 @@ async function main(): Promise<void> {
       if (rerank !== undefined && rerank !== 'on' && rerank !== 'off') throw new Error('Use --rerank on or --rerank off.');
       const { url, reconnect } = await local.start(env, { port: flags.port ? Number(flags.port) : undefined, llm: flags.llm, embed: flags.embed, rerank });
       if (reconnect.length) return void console.log(`Running at ${url}\nThe address changed. Connect your agents again:\n${reconnect.map((p) => `  agent-memory connect ${p}`).join('\n')}`);
+      if (rerank === 'on') console.log('The model for better search is fetched in the background. "agent-memory status" says when it is ready.');
       console.log(`Running at ${url}\nNext: agent-memory connect claude-code   (or: agent-memory platforms)`);
       return;
     }

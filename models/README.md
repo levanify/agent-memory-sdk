@@ -1,4 +1,10 @@
-# The word table
+# Models
+
+## The reranker
+
+Not in this folder. When it is switched on, [src/core/cross-encoder.ts](../src/core/cross-encoder.ts) fetches [ettin-reranker-68m-v1](https://huggingface.co/cross-encoder/ettin-reranker-68m-v1) at a fixed commit and checks every file. It is published under the Apache 2.0 licence.
+
+## The word table
 
 `words.bin` holds one vector of 256 numbers for each of the 29,528 word pieces in `words.txt`. The meaning of a text is the average of its pieces, so search by meaning needs no network, no key and no neural runtime. [src/core/meaning.ts](../src/core/meaning.ts) reads it.
 
