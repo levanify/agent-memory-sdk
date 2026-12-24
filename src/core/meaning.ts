@@ -95,7 +95,12 @@ export async function embedRows(sql: Sql, embedder: Embedder, limit: number, use
 /** One text the provider will not take must not hold up everyone else's, so it goes without a vector. */
 async function embedAll(embedder: Embedder, texts: string[]): Promise<(number[] | null)[]> {
   if (!texts.length) return [];
-  try { return await embedder.embed(texts); } catch (e) {
+  try {
+    const vectors = await embedder.embed(texts);
+    // Or the rest would be marked as done, without a vector, for good.
+    if (vectors.length !== texts.length) throw new Error(`${embedder.name} answered for ${vectors.length} of ${texts.length} texts.`);
+    return vectors;
+  } catch (e) {
     if (!(e instanceof RejectedInput)) throw e;
     if (texts.length === 1) return [null];
     const half = Math.ceil(texts.length / 2);

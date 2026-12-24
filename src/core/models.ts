@@ -7,6 +7,7 @@
  *   reranker   reads the best results again and puts them in a better order; runs on this machine (core/cross-encoder.ts)
  */
 import { spawn } from 'node:child_process';
+import { z } from 'zod';
 
 export interface Usage { inputTokens: number; outputTokens: number }
 export interface Completion extends Usage { json: unknown }
@@ -69,7 +70,8 @@ export function embedderFrom(spec: string | undefined, env = process.env): Embed
   return {
     name: spec,
     embed: async (texts) => {
-      const r = await post(`${openaiUrl(env, 'EMBED')}/embeddings`, openaiHeaders(env, 'EMBED'), { model, input: texts }) as { data: { index: number; embedding: number[] }[] };
+      const { url, headers } = openaiServer(env, 'EMBED');
+      const r = await post(`${url}/embeddings`, headers, { model, input: texts }, OpenAiVectors);
       return r.data.toSorted((a, b) => a.index - b.index).map((d) => d.embedding);
     },
   };
@@ -84,10 +86,12 @@ function anthropic(model: string, env: NodeJS.ProcessEnv): Distiller {
   return {
     name: `anthropic/${model}`,
     complete: async ({ system, user, schema }) => {
-      const r = await post(`${env.ANTHROPIC_BASE_URL ?? 'https://api.anthropic.com'}/v1/messages`,
+      const own = env.ANTHROPIC_BASE_URL?.replace(/\/$/, '');
+      if (!own && !env.ANTHROPIC_API_KEY) throw new Error(noKey('ANTHROPIC'));
+      const r = await post(`${own || 'https://api.anthropic.com'}/v1/messages`,
         { 'x-api-key': env.ANTHROPIC_API_KEY ?? '', 'anthropic-version': '2026-10-21' },
         { model, max_tokens: MAX_OUTPUT, system, messages: [{ role: 'user', content: user }], output_config: { format: { type: 'json_schema', schema } } },
-      ) as { stop_reason: string; content: { type: string; text?: string }[]; usage: { input_tokens: number; output_tokens: number } };
+        AnthropicAnswer);
       const usage = { inputTokens: r.usage.input_tokens, outputTokens: r.usage.output_tokens };
       if (r.stop_reason === 'refusal' || r.stop_reason === 'max_tokens') throw new UnusableAnswer(`The model stopped early (${r.stop_reason}).`, usage);
       return { json: parseJson(r.content.map((c) => c.text ?? '').join(''), usage), ...usage };
@@ -95,22 +99,30 @@ function anthropic(model: string, env: NodeJS.ProcessEnv): Distiller {
   };
 }
 
+/**
+ * Without a key the public address only answers 401, but by then it has the text. The usual cause is a
+ * local model whose address got lost, and those words were never meant to leave the machine.
+ */
+const noKey = (provider: 'ANTHROPIC' | 'OPENAI') => `${provider}_API_KEY is not set, nor ${provider}_BASE_URL for a server of your own. Nothing was sent.`;
+
 /** Embeddings often live on a different server from chat, so OPENAI_EMBED_* wins for them when set. */
-const openaiUrl = (env: NodeJS.ProcessEnv, use?: 'EMBED') => ((use && env.OPENAI_EMBED_BASE_URL) || env.OPENAI_BASE_URL || 'https://api.openai.com/v1').replace(/\/$/, '');
-const openaiHeaders = (env: NodeJS.ProcessEnv, use?: 'EMBED'): Record<string, string> => {
+function openaiServer(env: NodeJS.ProcessEnv, use?: 'EMBED'): { url: string; headers: Record<string, string> } {
+  const own = (use && env.OPENAI_EMBED_BASE_URL) || env.OPENAI_BASE_URL;
   const key = (use && env.OPENAI_EMBED_API_KEY) || env.OPENAI_API_KEY;
+  if (!own && !key) throw new Error(noKey('OPENAI'));
   // Azure reads `api-key`; everyone else reads the bearer token and ignores the other.
-  return key ? { authorization: `Bearer ${key}`, 'api-key': key } : {};
-};
+  return { url: (own || 'https://api.openai.com/v1').replace(/\/$/, ''), headers: key ? { authorization: `Bearer ${key}`, 'api-key': key } : {} };
+}
 
 function openai(model: string, env: NodeJS.ProcessEnv): Distiller {
   return {
     name: `openai/${model}`,
     complete: async ({ system, user, schema }) => {
-      const r = await post(`${openaiUrl(env)}/chat/completions`, openaiHeaders(env), {
+      const { url, headers } = openaiServer(env);
+      const r = await post(`${url}/chat/completions`, headers, {
         model, messages: [{ role: 'system', content: system }, { role: 'user', content: user }],
         response_format: { type: 'json_schema', json_schema: { name: 'memory', strict: true, schema } },
-      }) as { choices: { finish_reason: string; message: { content: string | null; refusal?: string | null } }[]; usage?: { prompt_tokens: number; completion_tokens: number } };
+      }, OpenAiAnswer);
       const choice = r.choices[0];
       const usage = { inputTokens: r.usage?.prompt_tokens ?? 0, outputTokens: r.usage?.completion_tokens ?? 0 };
       if (!choice?.message.content || choice.finish_reason === 'length') throw new UnusableAnswer(choice?.message.refusal ?? `The model stopped early (${choice?.finish_reason}).`, usage);
@@ -152,12 +164,30 @@ function parseJson(text: string, usage: Usage): unknown {
   try { return JSON.parse(text.slice(from, to + 1)); } catch { throw new UnusableAnswer('The model did not answer with JSON.', usage); }
 }
 
-async function post(url: string, headers: Record<string, string>, body: object): Promise<unknown> {
+/** What we read of each answer. Providers add fields, and imitators leave some out. */
+const AnthropicAnswer = z.object({
+  stop_reason: z.string().nullable(), content: z.array(z.object({ text: z.string().optional() })),
+  usage: z.object({ input_tokens: z.number(), output_tokens: z.number() }),
+});
+const OpenAiAnswer = z.object({
+  choices: z.array(z.object({ finish_reason: z.string().nullish(), message: z.object({ content: z.string().nullish(), refusal: z.string().nullish() }) })),
+  usage: z.object({ prompt_tokens: z.number(), completion_tokens: z.number() }).partial().nullish(),
+});
+const OpenAiVectors = z.object({ data: z.array(z.object({ index: z.number(), embedding: z.array(z.number()).min(1) })) });
+
+async function post<T extends z.ZodType>(url: string, headers: Record<string, string>, body: object, shape: T): Promise<z.output<T>> {
   const res = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body), signal: AbortSignal.timeout(TIMEOUT_MS) });
   // Name the status and the provider's message; never the request, which holds the user's words.
   if (!res.ok) {
     const problem = `${new URL(url).host} answered ${res.status}: ${(await res.text()).slice(0, 300)}`;
     throw [400, 413, 422].includes(res.status) ? new RejectedInput(problem) : new Error(problem);
   }
-  return res.json();
+  const text = await res.text();
+  let answer: unknown;
+  try { answer = JSON.parse(text); } catch { /* Then it is not the shape either. */ }
+  const parsed = shape.safeParse(answer);
+  if (parsed.success) return parsed.data;
+  // Some servers report a problem with status 200. Their words say what it is, unless they repeat ours.
+  const said = z.object({ error: z.union([z.string(), z.object({ message: z.string() }).transform((e) => e.message)]) }).safeParse(answer);
+  throw new Error(`${new URL(url).host} gave an answer of an unknown shape${said.success ? `: ${said.data.error.slice(0, 300)}` : ''}.`);
 }

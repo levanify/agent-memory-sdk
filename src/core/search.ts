@@ -38,6 +38,9 @@ const CLEAR_BY_WORDS = 0.35;
 /** When more records than this match clearly, it is routine work and none of them is news. */
 const ROUTINE = 20;
 
+/** A question waits this long for its vector, then goes by words alone. Hooks have to answer within 2.5 seconds. */
+const PATIENCE_MS = 1500;
+
 /** How many of the best a reranker reads, and how many of those may be from one conversation. */
 const REREAD = 60;
 const REREAD_PER_CONVERSATION = 3;
@@ -69,7 +72,7 @@ export async function search({ query: q, userId, view, embedder, reranker, run }
 
 async function understand(q: Query, embedder: Embedder): Promise<{ asked: Asked; floor: number }> {
   const all = words(q.query, 4000);
-  const [values, floor] = await Promise.all([embedder.embed([q.query.slice(0, 6000)]).then((v) => v[0] ?? null), floorOf(embedder)]).catch(() => [null, 0] as const);
+  const [values, floor] = await inTime(Promise.all([embedder.embed([q.query.slice(0, 6000)]).then((v) => v[0] ?? null), floorOf(embedder)]), [null, 0]);
   return {
     floor,
     asked: {
@@ -78,6 +81,13 @@ async function understand(q: Query, embedder: Embedder): Promise<{ asked: Asked;
       vector: values && { values, model: embedder.name }, when: days(q.query), session: q.session ?? null,
     },
   };
+}
+
+/** Its result, or `otherwise` if it fails or is late. */
+async function inTime<T>(work: Promise<T>, otherwise: T): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<T>((resolve) => { timer = setTimeout(resolve, PATIENCE_MS, otherwise); });
+  try { return await Promise.race([work, late]); } catch { return otherwise; } finally { clearTimeout(timer); }
 }
 
 /** Best first. In `auto` mode only what matches clearly, and nothing when that is a lot. */

@@ -67,7 +67,8 @@ export async function findCandidates(sql: Sql, userId: string, view: View, asked
   const arg = (x: unknown) => `$${args.push(x)}`;
   const holding = terms.length ? arg(terms.join(common ? ' & ' : ' | ')) : null;
   const recent = common ? arg(terms.join(' | ')) : null;
-  const near = asked.vector && { to: arg(`[${asked.vector.values.join(',')}]`), model: arg(asked.vector.model) };
+  // The server behind a model's name can change, and vectors of another size cannot be compared: that is an error, not a low score.
+  const near = asked.vector && { distance: `case when vector_dims(t.embedding) = ${asked.vector.values.length} then t.embedding <=> ${arg(`[${asked.vector.values.join(',')}]`)}::vector end`, model: arg(asked.vector.model) };
   const span = asked.when && { from: arg(asked.when.from), to: arg(asked.when.to) };
   const part = (table: 'events' | 'facts') => {
     const [kind, time, conversation, rest] = table === 'events'
@@ -77,13 +78,13 @@ export async function findCandidates(sql: Sql, userId: string, view: View, asked
     const found = [
       holding && `select ${table}_matching(${holding}::tsquery, ${CANDIDATES * 2}, $2::text[], $3::text[])`,
       recent && `select ${table}_recent(${recent}::tsquery, ${CANDIDATES}, $2::text[], $3::text[])`,
-      near && `(select t.id from ${table} t where ${mine} and t.embedding_model = ${near.model} and t.embedding is not null order by t.embedding <=> ${near.to}::vector limit ${NEAREST})`,
+      near && `(select t.id from ${table} t where ${mine} and t.embedding_model = ${near.model} and t.embedding is not null order by ${near.distance} limit ${NEAREST})`,
       span && `(select t.id from ${table} t where ${mine} and t.${time} >= ${span.from}::timestamptz and t.${time} < ${span.to}::timestamptz order by t.${time} desc limit ${NEAREST})`,
     ].filter(Boolean);
     return `
       select t.id, '${kind}' as kind, t.${time} as at, t.project, t.trust, t.length, ${conversation} as conversation,
              coalesce(hit.words, '{}') as words, coalesce(hit.counts, '{}') as counts,
-             ${near ? `case when t.embedding_model = ${near.model} then 1 - (t.embedding <=> ${near.to}::vector) end` : 'null::float'} as similarity
+             ${near ? `case when t.embedding_model = ${near.model} then 1 - (${near.distance}) end` : 'null::float'} as similarity
         from ${table} t cross join lateral (
           select array_agg(substr(lexeme, ${prefix.length + 2})) as words, array_agg(cardinality(positions)) as counts from unnest(t.terms) where lexeme = any($5::text[])) hit
        where ${mine} and t.id in (${found.join(' union ') || 'null'})`;
