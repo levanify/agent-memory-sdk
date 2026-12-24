@@ -53,7 +53,7 @@ How to read this:
 
 ### How the reranker was chosen
 
-all@5 on the 246 tuning questions, with an offline copy of the ranking: 90.2 without one, 94.3 to 95.5 with the MiniLM models of 2021, 95.5 to 95.9 with `ettin-reranker` in its two smallest sizes, 97.2 to 97.6 with its 68-million size, and no more with the next one up. Larger models of other makers were too slow for a laptop.
+all@5 on the 246 tuning questions, with an offline copy of the ranking: 90.2 without one, 94.3 to 95.5 with the ms-marco-MiniLM models, 95.5 to 95.9 with `ettin-reranker` in its two smallest sizes, 97.2 to 97.6 with its 68-million size, and no more with the next one up. Larger models of other makers were too slow for a laptop.
 
 It reads the best 60 results, at most three of one conversation, each with its date and what the user said just before. Its score is added to ours. A bonus for variety, other ways to cut the text and reserved places for dated turns gained nothing.
 
@@ -66,7 +66,7 @@ It reads the best 60 results, at most three of one conversation, each with its d
 | [LoCoMo](https://github.com/snap-research/locomo), 1,535 questions: all@5 | 79.4 | 80.7 | -0.1 to +2.8 |
 | LoCoMo: any@1 | 68.1 | 68.2 | -1.8 to +2.0 |
 
-The reranker on every fourth LoCoMo question (384), before and after: any@1 70.8 to 84.6, any@5 91.7 to 96.1, all@5 80.5 to 87.0. These questions were not all untouched: that it reads the date and the message before was decided partly on them, and gave the last few points.
+The reranker on every fourth LoCoMo question (384), before and after: any@1 70.8 to 84.6, any@5 91.7 to 96.1, all@5 80.5 to 87.0. That it reads the date and the message before was decided partly on these questions, so this is not a clean test.
 
 BEAM is built to be hard and most right turns are still missed. LoCoMo hardly moved. agentmemory reports 80.8 for all@5 there, so we are level. These were run on an offline copy of the ranking formula, which gave the product's own LongMemEval results to within a point.
 
