@@ -13,6 +13,7 @@ jobs:
         with: { node-version: 22, cache: pnpm }
       - run: pnpm install --frozen-lockfile --ignore-scripts
       - run: test "v$(node -p 'require("./package.json").version')" = "$GITHUB_REF_NAME"
+      - run: pnpm run check
       - run: npm pack && mv agent-memory-sdk-*.tgz agent-memory-sdk.tgz
       - run: gh release create "$GITHUB_REF_NAME" agent-memory-sdk.tgz --title "$GITHUB_REF_NAME" --generate-notes
         env: { GH_TOKEN: '${{ github.token }}' }

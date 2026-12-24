@@ -46,6 +46,27 @@ jobs:
       - run: pnpm install --frozen-lockfile --ignore-scripts
       - run: pnpm exec vitest run tests/cross-encoder.test.ts
         env: { TEST_RERANKER: '1' }
+  # What people install: the packed file, not this folder. A file missing from the package breaks only them.
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: corepack enable
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: pnpm }
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - run: npm pack && npm install -g ./agent-memory-sdk-*.tgz
+      - working-directory: ${{ runner.temp }}
+        run: |
+          agent-memory start
+          agent-memory remember "Uses metric units"
+          agent-memory recall "kilometres or miles" | tee /dev/stderr | grep -q "Uses metric units"
+          curl -fsS http://127.0.0.1:7490/ | grep -q "<html"
+          agent-memory connect codex
+          agent-memory status
+          agent-memory stop
+      - if: failure()
+        run: cat ~/.agent-memory/server.log
   image:
     runs-on: ubuntu-latest
     steps:
