@@ -5,6 +5,9 @@
  * Isolation. Memory tables carry `user_id` first in every key and have row-level security. Requests
  * run as the powerless role `agent_memory_app` with `app.user_id` set, so a query that forgets its
  * user filter returns nothing instead of someone else's memory.
+ *
+ * Never edit a released migration: databases have run it, and would silently differ from new ones. Add another
+ * at the end. tests/database.test.ts holds the hash of each.
  */
 
 /**
