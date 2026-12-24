@@ -62,10 +62,13 @@ export async function runServer(s: ServerSettings, ready: (service: Service) => 
     x.once('error', (e: NodeJS.ErrnoException) => reject(e.code === 'EADDRINUSE' ? new Error(`Port ${s.port} is in use. Is agent-memory already running?`) : e));
   });
   const service = await Service.open({ database: s.database, distiller: s.llm, embedder: s.embed, reranker: s.rerankFolder ? crossEncoder(s.rerankFolder, log) : undefined, monthlyTokenLimit: s.monthlyTokenLimit })
-    .then(async (x) => { await ready(x); return x; })
+    .then(async (x) => {
+      await ready(x);
+      open(await createApp({ service: x, origin: s.origin, webDir: fileURLToPath(new URL('../../web', import.meta.url)), oidc: s.oidc, openRegistration: s.openRegistration, addressHeader: s.addressHeader, log }));
+      return x;
+    })
     // The open port would keep the process alive, and whatever watches over it would not start it again.
     .catch((e: Error) => { log(`could not start: ${e.message}`); process.exit(1); });
-  open(await createApp({ service, origin: s.origin, webDir: fileURLToPath(new URL('../../web', import.meta.url)), oidc: s.oidc, openRegistration: s.openRegistration, addressHeader: s.addressHeader, log }));
   service.startWorker(log);
   log(`agent-memory is running at ${s.origin} (listening on ${s.host}:${s.port}; distilling: ${s.llm ?? 'off'}; search by meaning: ${s.embed ?? 'built in'}; reranking: ${s.rerankFolder ? 'on' : 'off'})`);
   if (s.host !== '127.0.0.1' && s.origin.startsWith('http://') && !/\/\/(localhost|127\.)/.test(s.origin)) log('warning: AGENT_MEMORY_ORIGIN is not https. Tokens would cross the network in the clear.');
