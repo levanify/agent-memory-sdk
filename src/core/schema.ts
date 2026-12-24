@@ -172,4 +172,7 @@ create policy own_rows on ${t} to agent_memory_app
 grant select, insert, update, delete on ${t} to agent_memory_app;`).join('')}
 ${searchFunctions('events')}
 ${searchFunctions('facts')}
+`, `
+-- When the user last said a fact again. Null if they said it once. "since" stays the day it became true.
+alter table facts add column said_at timestamptz;
 `];

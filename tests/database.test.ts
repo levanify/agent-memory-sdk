@@ -8,7 +8,10 @@ import { MIGRATIONS } from '../src/core/schema.js';
 import { openTest } from './helpers.js';
 
 /** One per migration that has been released. Add to the end; never change one. */
-const RELEASED = ['16502758cc2609b3b3443a1b4e1f8c504cccce9f5869ce43868dcb5cfcc1fcc8'];
+const RELEASED = [
+  '16502758cc2609b3b3443a1b4e1f8c504cccce9f5869ce43868dcb5cfcc1fcc8',
+  '01dd903b4b2892ba22934a58451d5f47c79f9f79ac9e8e6590d980c6a6a1b181',
+];
 
 it('never changes a migration that someone has already run', () => {
   // Databases out there have run these, and will not run them again. A change goes into a new migration.

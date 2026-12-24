@@ -32,7 +32,7 @@ export async function openTest(options: Partial<ServiceOptions> = {}) {
   return { service, person, close: async () => { await service.close(); await drop(); } };
 }
 
-export type Answered = { facts?: object[]; outdated?: object[] };
+export type Answered = { facts?: object[]; outdated?: object[]; said_again?: number[] };
 export const fact = (text: string, turns: number[], more: object = {}) => ({ text, kind: 'note', only_this_project: false, quote: '', turns, since: null, replaces: [], ...more });
 
 /** A model that answers from a script and keeps what it was asked. */
@@ -45,7 +45,7 @@ export function scripted(...answers: (Answered | Error | ((prompt: string) => An
       const next = answers.shift() ?? {};
       if (next instanceof Error) throw next;
       const answer = typeof next === 'function' ? await next(user) : next;
-      return { json: { facts: [], outdated: [], ...answer }, inputTokens: 1000, outputTokens: 100 };
+      return { json: { facts: [], outdated: [], said_again: [], ...answer }, inputTokens: 1000, outputTokens: 100 };
     },
   };
 }

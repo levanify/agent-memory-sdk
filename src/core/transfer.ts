@@ -31,11 +31,11 @@ export async function* exportLines(run: Run, userId: string, muted: string[]): A
     last = rows.at(-1)!.id;
   }
   for (let last = ''; ;) {
-    const rows = (await run((sql) => sql.query<FactRow & { model: string | null; reviewed: boolean; turns: string[] }>(
-      `select ${FACT_COLUMNS}, f.distilled_by as model, f.reviewed_at is not null as reviewed,
+    const rows = (await run((sql) => sql.query<FactRow & { model: string | null; reviewed: boolean; said_at: Date | null; turns: string[] }>(
+      `select ${FACT_COLUMNS}, f.distilled_by as model, f.reviewed_at is not null as reviewed, f.said_at,
         array(select e.source_key from fact_sources s join events e on e.user_id = s.user_id and e.id = s.event_id where s.user_id = f.user_id and s.fact_id = f.id) as turns from facts f where f.user_id = $1 and f.id > $2 and ${heard('f', 3)} order by f.id limit ${page}`, [userId, last, muted]))).rows;
     if (!rows.length) break;
-    yield rows.map((r) => `${JSON.stringify({ type: 'fact', ...toFact(r), turns: r.turns, model: r.model, reviewed: r.reviewed } satisfies SavedRecord)}\n`).join('');
+    yield rows.map((r) => `${JSON.stringify({ type: 'fact', ...toFact(r), turns: r.turns, model: r.model, reviewed: r.reviewed, saidAt: r.said_at } satisfies SavedRecord)}\n`).join('');
     last = rows.at(-1)!.id;
   }
 }
@@ -72,9 +72,9 @@ export async function restore(sql: Sql, user: string, records: z.output<typeof S
       }
       const { vector, length } = factVector(user, r.text, r.project);
       const { count } = await sql.query(
-        `insert into facts (user_id, id, text, kind, status, space, project, trust, platform, distilled_by, since, until, replaced_by, disputes, text_hash, terms, length, created_at, reviewed_at)
-         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16::tsvector, $17, $18, case when $19 then now() end) on conflict do nothing`,
-        [user, r.id, r.text, r.kind, r.status, r.space, r.project, TRUST[r.trust], r.platform, r.model, r.since, r.until, r.replacedBy, r.disputes, hashText(r.text), vector, length, r.createdAt, r.reviewed]);
+        `insert into facts (user_id, id, text, kind, status, space, project, trust, platform, distilled_by, since, until, replaced_by, disputes, text_hash, terms, length, created_at, reviewed_at, said_at)
+         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16::tsvector, $17, $18, case when $19 then now() end, $20) on conflict do nothing`,
+        [user, r.id, r.text, r.kind, r.status, r.space, r.project, TRUST[r.trust], r.platform, r.model, r.since, r.until, r.replacedBy, r.disputes, hashText(r.text), vector, length, r.createdAt, r.reviewed, r.saidAt]);
       if (!count) { result.duplicates++; continue; }
       await sql.query('insert into fact_sources (user_id, fact_id, event_id) select $1, $2, id from events where user_id = $1 and (id = any($3::text[]) or source_key = any($4::text[]))', [user, r.id, r.sources, r.turns]);
       result.facts++;

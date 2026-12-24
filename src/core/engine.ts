@@ -214,10 +214,10 @@ export class Memory {
       const facts = (await sql.query<FactRow>(
         // The limit is per kind, so that a pile of new notes cannot push out a standing preference.
         `select id, text, kind, project, trust, platform, since from (
-           select f.*, row_number() over (partition by f.kind, f.project is not distinct from $4::text order by f.trust desc, f.since desc, f.id) as place from facts f
+           select f.*, row_number() over (partition by f.kind, f.project is not distinct from $4::text order by f.trust desc, coalesce(f.said_at, f.since) desc, f.id) as place from facts f
             where f.user_id = $1 and f.status = 'active' and f.trust >= ${TRUST.agent} and ${visible('f', 2, 3)}
               and (f.project is null or f.project = $4 or (f.kind = 'project' and f.since > now() - interval '60 days'))) ranked
-          where place <= ${BRIEF_FACTS_PER_KIND} order by trust desc, since desc, id`,
+          where place <= ${BRIEF_FACTS_PER_KIND} order by trust desc, coalesce(said_at, since) desc, id`,
         [this.who.userId, view.spaces, view.muted, q.project ?? null])).rows;
       const sessions = await this.sessionRows(sql, view, { limit: RECENT_SESSIONS, offset: 0, notSession: q.session, projectFirst: q.project, lastTurns: RECENT_TURNS });
       const here = (f: FactRow) => q.project !== undefined && f.project === q.project;

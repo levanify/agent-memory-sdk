@@ -57,11 +57,11 @@ Two modes. `search` returns the best there is. `auto`, which hooks call before e
 
 ## The brief
 
-Facts and recent conversation titles, picked by fixed rules within a token budget: preferences, who the user is, this project, other work. No model writes it, so it cannot drift, and equal facts give equal text, which keeps prompt caches valid.
+Facts and recent conversation titles, picked by fixed rules within a token budget: preferences, who the user is, this project, other work. Among equally trusted facts the one said last comes first, and saying a fact again counts, so a standing preference does not fade behind newer ones. No model writes it, so it cannot drift, and equal facts give equal text, which keeps prompt caches valid.
 
 ## Distilling
 
-Optional. A user's pending turns are due when there are about 20,000 tokens, or 2,000 and an hour of quiet, or after a day. A worker takes a lease and reads up to 12,000 tokens at a time from one space, next to the known facts they may touch. The answer is new facts, which old ones they replace, and contradictions.
+Optional. A user's pending turns are due when there are about 20,000 tokens, or 2,000 and an hour of quiet, or after a day. A worker takes a lease and reads up to 12,000 tokens at a time from one space, next to the known facts they may touch. The answer is new facts, which old ones they replace, which known ones the user said again, and contradictions.
 
 - What is pending is a column on the turn, not a queue. A crash or a bad answer loses nothing.
 - If the model refuses a batch, it is halved until the one bad turn is alone. That turn is given up, and stays searchable, only if the model handled others in the same run. A model that is signed out or misconfigured gives up nothing.

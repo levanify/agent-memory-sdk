@@ -98,6 +98,8 @@ export const SavedRecord = z.discriminatedUnion('type', [
     createdAt: z.coerce.date(), sources: z.array(RecordId).max(10_000),
     /** The same turns by where they come from, since a server that has them already may know them by other ids. Not in exports from before 0.3. */
     turns: z.array(z.string().min(1).max(1000)).max(10_000).default([]), model: z.string().max(200).nullable(), reviewed: z.boolean(),
+    /** When the user last said it again. Not in exports from before 0.4. */
+    saidAt: z.coerce.date().nullable().default(null),
   }),
   z.object({ type: z.literal('erased'), key: z.string().min(1).max(1000), hash: z.string().max(100).nullable(), at: z.coerce.date().nullable() }),
 ]);

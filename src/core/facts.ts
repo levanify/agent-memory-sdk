@@ -59,6 +59,7 @@ export async function insertFact(sql: Sql, f: NewFact): Promise<string> {
   // Something said outright stands on its own. That a conversation also mentions it does not tie it to that conversation.
   const sources = same && f.distilledBy && !same.distilled_by ? [] : [...f.sources];
   if (id) {
+    await saidAgain(sql, f.userId, [id], f.since);
     if (f.trust > same!.trust) {
       await sql.query('update facts set trust = $3, client_id = $4, platform = $5, distilled_by = $6 where user_id = $1 and id = $2', [f.userId, id, f.trust, f.clientId, f.platform, f.distilledBy]);
       if (!f.distilledBy) await sql.query('delete from fact_sources where user_id = $1 and fact_id = $2', [f.userId, id]);
@@ -81,6 +82,10 @@ export async function insertFact(sql: Sql, f: NewFact): Promise<string> {
   if (!stronger) await closeFacts(sql, f.userId, old.map((o) => o.id).filter((o) => o !== id), id, f.since);
   return id;
 }
+
+/** The user said these again, which keeps them from fading behind newer ones. */
+export const saidAgain = (sql: Sql, userId: string, ids: string[], at: Date): Promise<unknown> =>
+  sql.query(`update facts set said_at = greatest(said_at, since, $3::timestamptz) where user_id = $1 and id = any($2::text[]) and status = 'active'`, [userId, ids, at]);
 
 /** Close facts in favour of one that is still believed. Whoever disputed a closed fact now disputes its successor. */
 export async function closeFacts(sql: Sql, userId: string, ids: string[], by: string, at: Date): Promise<void> {

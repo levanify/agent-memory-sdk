@@ -301,6 +301,19 @@ describe('found in review', () => {
     const p = await t.person();
     const a = await p.connect('codex');
     // Straight into the table: thousands of turns through the front door take twenty seconds.
+  it('keeps an old preference in the brief when the user says it again', async () => {
+    const p = await t.person();
+    const said = { text: 'Always answer in British English', kind: 'preference' as const };
+    const { id } = await p.owner.remember({ ...said, since: new Date('2025-01-01') });
+    for (let i = 0; i < 80; i++) await p.owner.remember({ text: `Newer preference number ${i} is described in a sentence of ordinary length`, kind: 'preference', since: new Date('2025-06-01') });
+    expect((await p.owner.brief()).text).not.toContain('British English');
+    expect(await p.owner.remember(said)).toMatchObject({ id, since: '2025-01-01T00:00:00.000Z' });
+    expect((await p.owner.brief()).text).toContain('British English');
+    const copy = await t.person();
+    for await (const lines of p.owner.exportLines()) await copy.owner.restore(lines.trim().split('\n').map((l) => JSON.parse(l)).filter((r) => r.type === 'fact'));
+    expect((await copy.owner.brief()).text).toContain('British English');
+  });
+
     for (const [i, text] of ['atlas status alpha beta', 'atlas status beta gamma', 'atlas status gamma delta'].entries()) {
       const { vector, length } = toVector(wordPrefix(p.userId), text);
       await t.service.db.admin.query(
