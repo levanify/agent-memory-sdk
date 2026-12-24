@@ -1,6 +1,10 @@
 /** Turns and facts as the database returns them, and the columns that make them up. */
 import { trustName, type EventRecord, type Fact, type FactKind, type FactStatus } from '../types.js';
 
+/** As much of each side of a turn as is kept. */
+export const MAX_USER_CHARS = 16_000;
+export const MAX_ASSISTANT_CHARS = 16_000;
+
 export interface EventRow {
   id: string; space: string; project: string | null; platform: string; client_id: string | null; session: string;
   at: Date; trust: number; user_text: string; assistant_text: string;

@@ -13,7 +13,7 @@ import { z } from 'zod';
 import { FactKind, MAX_FACT_CHARS, TRUST } from '../types.js';
 import type { Db, Sql } from './db.js';
 import { heard, wordPrefix } from './access.js';
-import { closeFacts, factKey, insertFact, wasErased } from './engine.js';
+import { closeFacts, factKey, insertFact, oneWriter, wasErased } from './facts.js';
 import { EVENT_COLUMNS, type EventRow } from './records.js';
 import { RejectedInput, UnusableAnswer, type Distiller, type Usage } from './models.js';
 import { clip, day, estimateTokens, words } from './text.js';
@@ -230,7 +230,7 @@ export class DistillWorker {
     const held = await this.db.admin.query('select 1 from distilling where user_id = $1 and lease = $2 and lease_until > now()', [userId, lease]);
     if (!held.count) throw new Error('Took too long, and another worker took over.');
     return this.db.asUser(userId, async (sql) => {
-      await sql.query('select pg_advisory_xact_lock(hashtextextended($1, 0))', [userId]);
+      await oneWriter(sql, userId);
       const eventIds = batch.events.map((e) => e.id);
       const knownIds = batch.known.map((f) => f.id);
       // If the user erased or changed something while the model was reading, its answer may repeat it. Drop the answer; the rest is read again.
