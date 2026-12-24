@@ -2,21 +2,29 @@
  * Does search find the conversation that holds the answer? LongMemEval-S (cleaned): 500 questions, each
  * with its own history of about 50 conversations, of which one to six matter.
  *
- *   npx tsx evals/longmemeval.ts <longmemeval_s_cleaned.json> [--every 5] [--at 8] [--db postgres://...]
+ *   npx tsx evals/longmemeval.ts <longmemeval_s_cleaned.json> [--every 5] [--at 8] [--db postgres://...] [--rerank <folder for the model>]
  *
  * Every question gets a user of its own, so this also exercises many users in one database. It calls no
  * model and measures retrieval only: the share of questions where the right conversations are among the
  * first k. The baseline is what Postgres does on its own, with the same data and the same question.
  */
 import { parseArgs } from 'node:util';
+import { crossEncoder } from '../src/core/cross-encoder.js';
 import { Service } from '../src/core/service.js';
 import { heldOut, load, turnsOf, type Question } from './data.js';
 
-const { values, positionals } = parseArgs({ allowPositionals: true, options: { every: { type: 'string', default: '1' }, at: { type: 'string', default: '8' }, db: { type: 'string', default: 'memory:' } } });
+const { values, positionals } = parseArgs({ allowPositionals: true, options: { every: { type: 'string', default: '1' }, at: { type: 'string', default: '8' }, db: { type: 'string', default: 'memory:' }, rerank: { type: 'string' } } });
 const questions = load(positionals[0]!).filter((_, i) => i % Number(values.every) === 0);
 const KS = [1, 3, 5, 10];
 
-const service = await Service.open({ database: values.db });
+const reranker = values.rerank ? crossEncoder(values.rerank, (m) => console.error(m), 600_000) : undefined;
+for (let i = 0; reranker && !reranker.ready; i++) { if (i > 1800) throw new Error('The reranker did not get ready.'); await new Promise((r) => setTimeout(r, 500)); }
+let unread = 0;
+const service = await Service.open({ database: values.db, reranker: reranker && {
+  name: reranker.name, ready: true,
+  // A search answered without the reranker would quietly lower the score, so it is counted.
+  score: async (q, p) => { const s = await reranker.score(q, p); if (!s) unread++; return s; },
+} });
 type Tally = { n: number; any: number[]; all: number[] };
 const tally = (): Tally => ({ n: 0, any: KS.map(() => 0), all: KS.map(() => 0) });
 const ours = new Map<string, Tally>();
@@ -86,5 +94,6 @@ console.log(`\nunasked, as the hooks do before every prompt (at most 500 tokens)
   a question about this history: brought up the right conversation ${pct(unasked.right, unasked.n)} %
   a question about someone else's: spoke up ${pct(unasked.other, unasked.n)} %, ${Math.round(unasked.tokens / Math.max(1, unasked.other))} tokens on average
   a long prompt from someone else's: spoke up ${pct(unasked.long, unasked.n)} %`);
+if (reranker) console.log(`\nreranked with ${reranker.name}; searches it did not get to: ${unread}`);
 console.log(`\nrecall latency ms: p50 ${quantile(latency, 0.5).toFixed(0)}, p95 ${quantile(latency, 0.95).toFixed(0)}; text returned: median ${Math.round(quantile(tokens, 0.5))} tokens`);
 await service.close();

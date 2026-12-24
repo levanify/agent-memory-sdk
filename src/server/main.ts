@@ -1,6 +1,7 @@
 /** Runs the server until it is told to stop. Settings come from the environment; see docs/self-hosting.md. */
 import { serve } from '@hono/node-server';
 import { fileURLToPath } from 'node:url';
+import { crossEncoder } from '../core/cross-encoder.js';
 import { DEFAULT_MONTHLY_TOKENS, Service } from '../core/service.js';
 import type { OidcConfig } from './oauth/types.js';
 import { createApp } from './http.js';
@@ -12,6 +13,8 @@ export interface ServerSettings {
   origin: string;
   llm?: string;
   embed?: string;
+  /** Where the reranker is kept; unset when it is off. */
+  rerankFolder?: string;
   monthlyTokenLimit: number | null;
   oidc?: OidcConfig;
   openRegistration: boolean;
@@ -20,7 +23,7 @@ export interface ServerSettings {
 
 export const DEFAULT_PORT = 7490;
 
-export function settingsFromEnv(env: NodeJS.ProcessEnv, defaults: { database: string }): ServerSettings {
+export function settingsFromEnv(env: NodeJS.ProcessEnv, defaults: { database: string; models: string }): ServerSettings {
   const port = number(env, 'PORT') ?? DEFAULT_PORT;
   const oidc = env.AGENT_MEMORY_OIDC_ISSUER ? {
     issuer: env.AGENT_MEMORY_OIDC_ISSUER,
@@ -41,6 +44,7 @@ export function settingsFromEnv(env: NodeJS.ProcessEnv, defaults: { database: st
     port, host: env.HOST || '127.0.0.1',
     origin: new URL(env.AGENT_MEMORY_ORIGIN || `http://127.0.0.1:${port}`).origin,
     llm: env.AGENT_MEMORY_LLM || undefined, embed: env.AGENT_MEMORY_EMBED || undefined,
+    rerankFolder: onOrOff(env, 'AGENT_MEMORY_RERANK') ? env.AGENT_MEMORY_MODELS || defaults.models : undefined,
     monthlyTokenLimit: limit === 'none' ? null : number(env, 'AGENT_MEMORY_MONTHLY_TOKENS') ?? DEFAULT_MONTHLY_TOKENS,
     oidc, openRegistration, addressHeader: env.AGENT_MEMORY_ADDRESS_HEADER || undefined,
   };
@@ -57,13 +61,13 @@ export async function runServer(s: ServerSettings, ready: (service: Service) => 
     const x = serve({ fetch: async (request, env) => (await app).fetch(request, env), port: s.port, hostname: s.host }, () => resolve(x));
     x.once('error', (e: NodeJS.ErrnoException) => reject(e.code === 'EADDRINUSE' ? new Error(`Port ${s.port} is in use. Is agent-memory already running?`) : e));
   });
-  const service = await Service.open({ database: s.database, distiller: s.llm, embedder: s.embed, monthlyTokenLimit: s.monthlyTokenLimit })
+  const service = await Service.open({ database: s.database, distiller: s.llm, embedder: s.embed, reranker: s.rerankFolder ? crossEncoder(s.rerankFolder, log) : undefined, monthlyTokenLimit: s.monthlyTokenLimit })
     .then(async (x) => { await ready(x); return x; })
     // The open port would keep the process alive, and whatever watches over it would not start it again.
     .catch((e: Error) => { log(`could not start: ${e.message}`); process.exit(1); });
   open(await createApp({ service, origin: s.origin, webDir: fileURLToPath(new URL('../../web', import.meta.url)), oidc: s.oidc, openRegistration: s.openRegistration, addressHeader: s.addressHeader, log }));
   service.startWorker(log);
-  log(`agent-memory is running at ${s.origin} (listening on ${s.host}:${s.port}; distilling: ${s.llm ?? 'off'}; search by meaning: ${s.embed ?? 'built in'})`);
+  log(`agent-memory is running at ${s.origin} (listening on ${s.host}:${s.port}; distilling: ${s.llm ?? 'off'}; search by meaning: ${s.embed ?? 'built in'}; reranking: ${s.rerankFolder ? 'on' : 'off'})`);
   if (s.host !== '127.0.0.1' && s.origin.startsWith('http://') && !/\/\/(localhost|127\.)/.test(s.origin)) log('warning: AGENT_MEMORY_ORIGIN is not https. Tokens would cross the network in the clear.');
 
   await new Promise<void>((resolve) => { for (const signal of ['SIGINT', 'SIGTERM'] as const) process.once(signal, () => resolve()); });
@@ -78,6 +82,11 @@ export async function runServer(s: ServerSettings, ready: (service: Service) => 
 function required(env: NodeJS.ProcessEnv, name: string): string {
   if (!env[name]) throw new Error(`${name} is not set.`);
   return env[name];
+}
+function onOrOff(env: NodeJS.ProcessEnv, name: string): boolean {
+  const value = env[name] || 'off';
+  if (value !== 'on' && value !== 'off') throw new Error(`${name} must be "on" or "off", not "${value}".`);
+  return value === 'on';
 }
 function number(env: NodeJS.ProcessEnv, name: string): number | undefined {
   if (!env[name]) return undefined;

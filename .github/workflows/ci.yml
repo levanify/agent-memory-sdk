@@ -26,6 +26,17 @@ jobs:
       - run: pnpm test
         env:
           TEST_DATABASE_URL: ${{ matrix.database != 'embedded' && 'postgres://postgres:test@localhost:5432/postgres' || '' }}
+  # The reranker with its real model and runtime, which are fetched and so left out of the tests above.
+  reranker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: corepack enable
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: pnpm }
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - run: pnpm exec vitest run tests/cross-encoder.test.ts
+        env: { TEST_RERANKER: '1' }
   image:
     runs-on: ubuntu-latest
     steps:

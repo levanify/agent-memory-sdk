@@ -1,9 +1,10 @@
 /**
- * The two optional models. Memory works without either: capture, search, the brief and explicit
+ * The optional models. Memory works without any: capture, search, the brief and explicit
  * "remember" call no model at all.
  *
  *   distiller  a small, cheap chat model that turns finished conversations into facts, in batches
  *   embedder   replaces the built-in search by meaning (core/meaning.ts), for languages other than English
+ *   reranker   reads the best results again and puts them in a better order; runs on this machine (core/cross-encoder.ts)
  */
 import { spawn } from 'node:child_process';
 
@@ -19,6 +20,14 @@ export interface Embedder {
   embed(texts: string[]): Promise<(number[] | null)[]>;
   /** Quick enough to run while a turn is being saved. */
   instant?: boolean;
+}
+
+export interface Reranker {
+  name: string;
+  /** False while it is still being fetched or loaded. */
+  readonly ready: boolean;
+  /** How well each passage answers the question, higher is better; null when it cannot say in time. Never throws. */
+  score(question: string, passages: string[]): Promise<number[] | null>;
 }
 
 /** The model answered, but not usefully: refused, cut off or not JSON. Asking again the same way will not help. */

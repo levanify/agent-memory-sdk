@@ -13,6 +13,7 @@ const HELP = `agent-memory: one memory for all your AI agents
 
 On this computer
   start [--llm <model>] [--embed <model>] [--port <n>]   run the server in the background
+  start --rerank on|off     better search with a free model on this computer (fetches about 400 MB once)
   stop                                                    stop it
   status                                                  what is running, connected and stored
   dashboard                                               open it in the browser
@@ -58,7 +59,7 @@ async function main(): Promise<void> {
   const { values: flags, positionals: args } = parseArgs({
     args: rest, allowPositionals: true,
     options: {
-      port: { type: 'string' }, llm: { type: 'string' }, embed: { type: 'string' }, space: { type: 'string' }, url: { type: 'string' }, read: { type: 'string' }, from: { type: 'string' },
+      port: { type: 'string' }, llm: { type: 'string' }, embed: { type: 'string' }, rerank: { type: 'string' }, space: { type: 'string' }, url: { type: 'string' }, read: { type: 'string' }, from: { type: 'string' },
       project: { type: 'boolean' }, 'dry-run': { type: 'boolean' }, markdown: { type: 'boolean' }, yes: { type: 'boolean' }, help: { type: 'boolean', short: 'h' },
     },
   });
@@ -71,13 +72,15 @@ async function main(): Promise<void> {
 
     case 'serve': {
       const { runServer, settingsFromEnv } = await import('./server/main.js');
-      const settings = settingsFromEnv(env, { database: local.dataDir(env) });
+      const settings = settingsFromEnv(env, { database: local.dataDir(env), models: local.modelsDir(env) });
       const embedded = settings.database === local.dataDir(env);
       return runServer(settings, async (service) => { if (embedded) await local.ownerReady(env, settings.port, service.accounts); });
     }
 
     case 'start': {
-      const { url, reconnect } = await local.start(env, { port: flags.port ? Number(flags.port) : undefined, llm: flags.llm, embed: flags.embed });
+      const { rerank } = flags;
+      if (rerank !== undefined && rerank !== 'on' && rerank !== 'off') throw new Error('Use --rerank on or --rerank off.');
+      const { url, reconnect } = await local.start(env, { port: flags.port ? Number(flags.port) : undefined, llm: flags.llm, embed: flags.embed, rerank });
       if (reconnect.length) return void console.log(`Running at ${url}\nThe address changed. Connect your agents again:\n${reconnect.map((p) => `  agent-memory connect ${p}`).join('\n')}`);
       console.log(`Running at ${url}\nNext: agent-memory connect claude-code   (or: agent-memory platforms)`);
       return;
@@ -95,6 +98,7 @@ async function main(): Promise<void> {
       console.log(`Stored     ${s.events} turns in ${s.sessions} conversations, ${s.facts.active} ${s.facts.active === 1 ? 'fact' : 'facts'}${s.facts.disputed ? `, ${s.facts.disputed} to settle in the dashboard` : ''}`);
       for (const p of s.platforms) console.log(`           ${p.platform}: ${p.events} turns, last ${p.lastAt.slice(0, 16).replace('T', ' ')} UTC`);
       console.log(`Distilling ${s.llm.model ? `${s.llm.model}, ${s.pending} turns waiting, ${s.llm.monthInputTokens + s.llm.monthOutputTokens} tokens this month` : 'off (no model set)'}`);
+      console.log(`Reranking  ${s.reranker ? (s.reranker.ready ? 'on' : 'on, but not ready yet; see server.log') : 'off'}`);
       if (s.llm.lastError) console.log(`           last problem: ${s.llm.lastError}`);
       return;
     }
@@ -218,7 +222,7 @@ async function main(): Promise<void> {
     case 'user': {
       const { settingsFromEnv } = await import('./server/main.js');
       const { Service } = await import('./core/service.js');
-      const { database } = settingsFromEnv(env, { database: local.dataDir(env) });
+      const { database } = settingsFromEnv(env, { database: local.dataDir(env), models: local.modelsDir(env) });
       if (database === local.dataDir(env)) throw new Error('Users are managed on a server with its own Postgres. Set AGENT_MEMORY_DATABASE_URL.');
       const service = await Service.open({ database });
       try {

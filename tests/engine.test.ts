@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { MemoryError } from '../src/types.js';
 import { RejectedInput } from '../src/core/models.js';
-import { wordPrefix } from '../src/core/engine.js';
+import { wordPrefix } from '../src/core/access.js';
 import { clean, toVector } from '../src/core/text.js';
 import { openTest, topics } from './helpers.js';
 

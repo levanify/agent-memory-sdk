@@ -244,6 +244,8 @@ export interface Stats {
   pending: number;
   llm: { model: string | null; monthCalls: number; monthInputTokens: number; monthOutputTokens: number; monthTokenLimit: number | null; lastError: string | null };
   embeddings: { model: string };
+  /** Null when none is set up. Not ready while it is being fetched, or when that failed; the log says which. */
+  reranker: { model: string; ready: boolean } | null;
 }
 
 /** An error the caller can act on. `code` maps to an HTTP status in one place (server/http.ts). */

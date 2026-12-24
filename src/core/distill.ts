@@ -12,7 +12,9 @@ import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { FactKind, MAX_FACT_CHARS, TRUST } from '../types.js';
 import type { Db, Sql } from './db.js';
-import { closeFacts, EVENT_COLUMNS, factKey, insertFact, wasErased, wordPrefix, type EventRow } from './engine.js';
+import { wordPrefix } from './access.js';
+import { closeFacts, factKey, insertFact, wasErased } from './engine.js';
+import { EVENT_COLUMNS, type EventRow } from './records.js';
 import { RejectedInput, UnusableAnswer, type Distiller, type Usage } from './models.js';
 import { clip, day, estimateTokens, words } from './text.js';
 

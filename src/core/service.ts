@@ -5,13 +5,15 @@ import { openDb, type Db } from './db.js';
 import { DistillWorker, type DistillResult } from './distill.js';
 import { Memory } from './engine.js';
 import { builtIn, embedRows } from './meaning.js';
-import { distillerFrom, embedderFrom, type Distiller, type Embedder } from './models.js';
+import { distillerFrom, embedderFrom, type Distiller, type Embedder, type Reranker } from './models.js';
 
 export interface ServiceOptions {
   database: string;
   /** See core/models.ts for the forms. Unset: no distilling. */
   distiller?: Distiller | string;
   embedder?: Embedder | string;
+  /** Reads the best results of a search again. See core/cross-encoder.ts for the one that runs on this machine. Unset: none. */
+  reranker?: Reranker;
   /** Model tokens one user may spend per month; null for no limit. */
   monthlyTokenLimit?: number | null;
 }
@@ -26,7 +28,7 @@ export class Service {
   private timer?: NodeJS.Timeout;
   private working?: Promise<void>;
 
-  private constructor(readonly db: Db, private readonly distiller: Distiller | null, private readonly embedder: Embedder, private readonly monthlyTokenLimit: number | null) {
+  private constructor(readonly db: Db, private readonly distiller: Distiller | null, private readonly embedder: Embedder, private readonly reranker: Reranker | null, private readonly monthlyTokenLimit: number | null) {
     this.accounts = new Accounts(db);
   }
 
@@ -36,10 +38,10 @@ export class Service {
     const db = await openDb(o.database);
     // Vectors from different models cannot be compared, so a change of model starts them over.
     for (const t of ['events', 'facts']) await db.admin.query(`update ${t} set embedding = null, embedding_model = null where embedding_model <> $1`, [embedder.name]);
-    return new Service(db, distiller, embedder, o.monthlyTokenLimit === undefined ? DEFAULT_MONTHLY_TOKENS : o.monthlyTokenLimit);
+    return new Service(db, distiller, embedder, o.reranker ?? null, o.monthlyTokenLimit === undefined ? DEFAULT_MONTHLY_TOKENS : o.monthlyTokenLimit);
   }
 
-  memory(who: Principal): Memory { return new Memory(this.db, this.embedder, who); }
+  memory(who: Principal): Memory { return new Memory(this.db, { embedder: this.embedder, reranker: this.reranker }, who); }
 
   get canDistil(): boolean { return this.distiller !== null; }
   private worker(): DistillWorker | null { return this.distiller && new DistillWorker(this.db, this.distiller, { monthlyTokenLimit: this.monthlyTokenLimit }); }
@@ -93,6 +95,7 @@ export class Service {
       platforms: platforms.map((p) => ({ platform: p.platform, events: p.events, lastAt: p.last_at.toISOString() })),
       llm: { model: this.distiller?.name ?? null, monthCalls: usage?.calls ?? 0, monthInputTokens: usage?.i ?? 0, monthOutputTokens: usage?.o ?? 0, monthTokenLimit: this.monthlyTokenLimit, lastError: work?.last_error ?? null },
       embeddings: { model: this.embedder.name },
+      reranker: this.reranker && { model: this.reranker.name, ready: this.reranker.ready },
     };
   }
 
