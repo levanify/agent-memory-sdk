@@ -32,6 +32,13 @@ describe('capture', () => {
     expect((await p.owner.session('claude-code', 's1'))).toHaveLength(2);
   });
 
+  it('keeps turns that come without a time in the order they came', async () => {
+    const p = await t.person();
+    const a = await p.connect('codex');
+    await a.memory.ingest(Array.from({ length: 100 }, (_, i) => turn(i, `step ${i}`)));
+    expect((await p.owner.session('codex', 's1')).map((e) => e.user)).toEqual(Array.from({ length: 100 }, (_, i) => `step ${i}`));
+  });
+
   it('keeps the longer version when a turn is reported again after the agent continued', async () => {
     const p = await t.person();
     const a = await p.connect('claude-code');

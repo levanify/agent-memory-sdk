@@ -183,7 +183,7 @@ describe('distilling', () => {
 
   it('distils surviving turns again after one of a fact\'s sources is erased', async () => {
     const { t, p, model, agent } = await start({ facts: [fact('Has a cat and a dog', [1, 2])] }, { facts: [fact('Has a dog', [1])] });
-    await agent.memory.ingest([turn(1, 'my cat Tom'), turn(2, 'my dog Rex')]);
+    await agent.memory.ingest([turn(1, 'my cat Tom', { at: '2026-01-01T10:00:00Z' }), turn(2, 'my dog Rex', { at: '2026-01-01T10:01:00Z' })]);
     await t.service.distil(p.userId);
     const [cat] = await p.owner.session('claude-code', 's1');
     expect(await p.owner.eraseEvents({ ids: [cat!.id] })).toMatchObject({ events: 1, facts: 1, requeued: 1 });

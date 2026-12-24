@@ -73,13 +73,16 @@ export class Memory {
     const result: IngestResult = { stored: 0, duplicates: 0, erased: 0 };
     await this.write(async (sql) => {
       const stored: string[] = [];
+      let now = 0;
       for (const e of events) {
+        // Never the same moment twice, or turns reported without a time would lose their order.
+        now = Math.max(now + 1, Date.now());
         const user = clean(e.user, MAX_USER_CHARS);
         const assistant = clean(e.assistant, MAX_ASSISTANT_CHARS);
         if (!user && !assistant) continue;
         const platform = imported ? (e.platform ?? imported.platform) : this.who.platform;
         const key = `${platform}:${e.session}:${e.turn}`;
-        const at = e.at && e.at.getTime() <= Date.now() + 60_000 ? e.at : new Date();
+        const at = e.at && e.at.getTime() <= Date.now() + 60_000 ? e.at : new Date(now);
         const textHash = hashText(user, assistant);
         const trust = e.external ? TRUST.external : imported ? TRUST.agent : TRUST.user;
         const space = imported?.space ?? this.who.writeSpace;
