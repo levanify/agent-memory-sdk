@@ -1,6 +1,6 @@
 # Evaluation
 
-Three questions: does search find the right conversation, does the agent then answer better, and does memory keep quiet when it has nothing to add? Versions 0.2.0 and 0.3.0, 24 December 2026.
+Four questions: does search find the right conversation, does the agent get to see what the answer rests on, does it then answer better, and does memory keep quiet when it has nothing to add? Versions 0.2.0 to 0.4.0, 24 December 2026.
 
 The data is [LongMemEval-S](https://huggingface.co/datasets/xiaowu0162/longmemeval-cleaned) (cleaned version, MIT). Each question comes with about 50 conversations, of which one to six hold the answer. The 30 questions without an answer are left out, which leaves 470 questions over 116,726 turns.
 
@@ -69,6 +69,25 @@ It reads the best 60 results, at most three of one conversation, each with its d
 The reranker on every fourth LoCoMo question (384), before and after: any@1 70.8 to 84.6, any@5 91.7 to 96.1, all@5 80.5 to 87.0. That it reads the date and the message before was decided partly on these questions, so this is not a clean test.
 
 BEAM is built to be hard and most right turns are still missed. LoCoMo hardly moved. agentmemory reports 80.8 for all@5 there, so we are level. These were run on an offline copy of the ranking formula, which gave the product's own LongMemEval results to within a point.
+
+## Does the agent see what the answer rests on?
+
+```bash
+npx tsx evals/answers.ts longmemeval_s_cleaned.json --recall found.jsonl --n 999
+```
+
+Finding a conversation is not enough if the text handed over leaves out the sentence that matters. The dataset marks the messages each answer rests on. This counts the questions where every one of them is in what one recall returns, nearly word for word. No model is called, and the reranker is off.
+
+| All the evidence in view, in percent | Tokens | 246 tuning questions | 224 untouched |
+|---|---|---|---|
+| 0.2.0 and 0.3.0 | 1,460 | 76.0 | 74.1 |
+| **0.4.0** | 3,540 | 91.9 | **90.6** |
+| 0.4.0, held to 3,000 tokens | 2,840 | 87.0 | 87.5 |
+| The first five conversations in full | 16,200 | 91.1 | 92.4 |
+
+The order of the results is the same as before for every question; only what is shown of them changed. Showing the best two at more length did most of it, because long messages had been cut off. The rest comes from adding the user's other messages in the same conversations.
+
+The idea is from [gbrain](https://github.com/garrytan/gbrain-evals/blob/main/docs/benchmarks/2026-09-30-evidence-delivery.md), which measured that a model answers 361 of 400 questions with whole conversations and 253 with the matching passages alone. **We have not measured answers with 0.4.0.** This says what the model gets to read, not what it makes of it.
 
 ## Does the agent answer better?
 

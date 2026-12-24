@@ -34,6 +34,8 @@ Errors are `{ "error": { "code": "invalid|unauthorized|forbidden|not_found|confl
 `ErasureReceipt` is `{ events: number, facts: number, requeued: number, readBy: string[] }`: what was removed, how many
 surviving turns will be distilled again, and which connections (by id) may already have read it.
 
+`/v1/recall` returns up to `budget` tokens (4,000). An item's `around` holds what else the user said in that conversation. In `auto` mode there is none.
+
 Connections made for MCP (`channel: 'mcp'`) can save facts but not send events. A user's requests run four at a time; when
 more than sixty wait, the server answers 429, and a body over 8 MB gets 413.
 

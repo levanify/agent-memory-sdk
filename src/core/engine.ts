@@ -244,7 +244,7 @@ export class Memory {
     if (ids.length) await this.run((sql) => this.shown(sql, ids));
     return {
       items,
-      text: wrap(items.map((i) => `- [${i.id}, ${day(i.at)}, ${i.platform}${i.project ? `, ${oneLine(i.project, 60)}` : ''}${i.trust === 'external' ? ', from outside content' : ''}] ${i.text}`), INTRO),
+      text: wrap(items.map((i) => `- [${i.id}, ${day(i.at)}, ${i.platform}${i.project ? `, ${oneLine(i.project, 60)}` : ''}${i.trust === 'external' ? ', from outside content' : ''}] ${i.text}${i.around ? `\n  In that conversation the user also said: ${i.around}` : ''}`), INTRO),
     };
   }
 

@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 export interface Question {
   question_id: string; question_type: string; question: string; answer: string | number; question_date: string;
   answer_session_ids: string[]; haystack_session_ids: string[]; haystack_dates: string[];
-  haystack_sessions: { role: 'user' | 'assistant'; content: string }[][];
+  haystack_sessions: { role: 'user' | 'assistant'; content: string; /** The answer rests on this message. */ has_answer?: boolean }[][];
 }
 export interface Turn { session: string; turn: string; user: string; assistant: string; at: string }
 
@@ -19,6 +19,13 @@ export const heldOut = (q: Question): boolean => parseInt(order(q).slice(0, 8), 
 const time = (s: string) => new Date(`${s.replace(/ \(\w+\)/, '').replaceAll('/', '-').replace(' ', 'T')}:00Z`).getTime();
 /** When a conversation took place, had the question been asked today. Without this, "two weeks ago" means nothing. */
 export const heldOn = (q: Question, i: number): Date => new Date(Date.now() - time(q.question_date) + time(q.haystack_dates[i]!));
+
+/** Whether a text holds, nearly word for word, every message the answer rests on: 70% of each one's runs of four words. */
+export function holdsEvidence(q: Question, text: string): boolean {
+  const runs = (s: string) => { const w = s.toLowerCase().split(/\s+/).filter(Boolean); return w.slice(3).map((_, i) => w.slice(i, i + 4).join(' ')); };
+  const there = new Set(runs(text));
+  return q.haystack_sessions.flat().filter((m) => m.has_answer).map((m) => runs(m.content)).every((e) => !e.length || e.filter((x) => there.has(x)).length > 0.7 * e.length);
+}
 
 export function turnsOf(q: Question): Turn[] {
   /** Never later than now, and still in order: turns with one time would be sorted by chance, and the score would change from run to run. */

@@ -1,11 +1,12 @@
 /**
  * Does a model answer better with what memory gives it? LongMemEval-S again, but now a small model reads
- * what recall returns, as an agent would see it (1,500 tokens), and another call grades the answer.
+ * what recall returns, as an agent would see it (4,000 tokens at most), and another call grades the answer.
  *
  *   npx tsx evals/answers.ts <longmemeval_s_cleaned.json> --recall found.jsonl [--n 120] [--db postgres://...]
  *   npx tsx evals/answers.ts <longmemeval_s_cleaned.json> --answer found.jsonl [--model haiku]
  *   npx tsx evals/answers.ts <longmemeval_s_cleaned.json> --grade found.jsonl [--judge sonnet]
  *
+ * The first step calls no model, and also says how often all the evidence is in the text that comes back.
  * Each step saves its result, so several versions can be answered and graded alike. The last two run
  * `claude -p`. The names `none` and `all` stand for no memory, and for the right conversations in full.
  * Questions come from the half that was never used for tuning, unless --tuning asks for the other.
@@ -14,10 +15,10 @@ import { spawn } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
 import { Service } from '../src/core/service.js';
-import { heldOn, heldOut, load, order, turnsOf, type Question } from './data.js';
+import { heldOn, heldOut, holdsEvidence, load, order, turnsOf, type Question } from './data.js';
 
 interface Answer { id: string; answer: string }
-const { values: o, positionals } = parseArgs({ allowPositionals: true, options: { recall: { type: 'string' }, answer: { type: 'string' }, grade: { type: 'string' }, n: { type: 'string', default: '120' }, db: { type: 'string', default: 'memory:' }, model: { type: 'string', default: 'haiku' }, judge: { type: 'string', default: 'sonnet' }, at: { type: 'string', default: '6' }, tuning: { type: 'boolean', default: false }, budget: { type: 'string', default: '1500' } } });
+const { values: o, positionals } = parseArgs({ allowPositionals: true, options: { recall: { type: 'string' }, answer: { type: 'string' }, grade: { type: 'string' }, n: { type: 'string', default: '120' }, db: { type: 'string', default: 'memory:' }, model: { type: 'string', default: 'haiku' }, judge: { type: 'string', default: 'sonnet' }, at: { type: 'string', default: '6' }, tuning: { type: 'boolean', default: false }, budget: { type: 'string', default: '4000' } } });
 const questions = load(positionals[0]!).filter((q) => heldOut(q) !== o.tuning).sort((a, b) => (order(a) < order(b) ? -1 : 1)).slice(0, Number(o.n));
 const eachOf = async <T>(items: T[], at: number, work: (x: T) => Promise<void>) => {
   const queue = [...items];
@@ -27,6 +28,7 @@ const eachOf = async <T>(items: T[], at: number, work: (x: T) => Promise<void>) 
 if (o.recall) {
   const service = await Service.open({ database: o.db });
   const lines: string[] = [];
+  let complete = 0;
   await eachOf(questions, o.db === 'memory:' ? 1 : Number(o.at), async (q) => {
     const { userId, ownerKey } = await service.accounts.createUser({ name: q.question_id });
     const memory = service.memory((await service.accounts.principal(ownerKey))!);
@@ -34,10 +36,11 @@ if (o.recall) {
     for (let i = 0; i < turns.length; i += 100) await memory.ingest(turns.slice(i, i + 100), { platform: 'chat' });
     const { text } = await memory.recall({ query: q.question, budget: Number(o.budget) });
     lines.push(JSON.stringify({ id: q.question_id, text }));
+    if (holdsEvidence(q, text)) complete++;
     await service.accounts.deleteUser(userId);
   });
   writeFileSync(o.recall, lines.join('\n'));
-  console.log(`${lines.length} questions, ${Math.round(lines.reduce((sum, l) => sum + JSON.parse(l).text.length / 4, 0) / lines.length)} tokens on average`);
+  console.log(`${lines.length} questions, ${Math.round(lines.reduce((sum, l) => sum + JSON.parse(l).text.length / 4, 0) / lines.length)} tokens on average, all the evidence in view for ${(100 * complete / lines.length).toFixed(1)} %`);
   await service.close();
 }
 

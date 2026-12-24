@@ -183,7 +183,7 @@ export const RecallQuery = z.object({
   /** Ids already shown in this session. */
   exclude: z.array(Id).max(500).default([]),
   limit: z.coerce.number().int().min(1).max(50).default(12),
-  budget: z.coerce.number().int().min(50).max(16_000).default(1500),
+  budget: z.coerce.number().int().min(50).max(16_000).default(4000),
 });
 export type RecallQuery = z.input<typeof RecallQuery>;
 
@@ -193,6 +193,8 @@ export interface RecallItem {
   type: 'fact' | 'event';
   /** The fact, or the part of the turn that matched. */
   text: string;
+  /** What else the user said in that conversation, as far as the budget allows. On the first of its turns only. */
+  around?: string;
   at: string;
   platform: string;
   project: string | null;

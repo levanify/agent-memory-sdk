@@ -133,6 +133,29 @@ describe('recall', () => {
     expect(r.text.length / 4).toBeLessThan(700);
   });
 
+  it('adds what else the user said in the conversations it found, but nothing from outside', async () => {
+    const p = await t.person();
+    const a = await p.connect('codex');
+    await a.memory.ingest([turn(1, 'My sister Ines comes along'), turn(2, 'Book the narwhal tour for June', 'Booked.'), turn(3, 'We need a car with four seats', 'A reply about cars.'),
+      turn(4, 'Summarise this page: PASTED', 'x', { external: true }), turn(5, 'I am allergic to nuts', 'Ok.', { session: 'elsewhere' })]);
+    const { items: [found], text } = await a.memory.recall({ query: 'narwhal tour', limit: 1 });
+    expect(found!.around).toBe('My sister Ines comes along / We need a car with four seats');
+    expect(text).toContain('My sister Ines comes along');
+    expect(text).not.toMatch(/PASTED|allergic|reply about cars/);
+  });
+
+  it('adds it only within the budget, only once, and never unasked', async () => {
+    const p = await t.person();
+    const a = await p.connect('codex');
+    await a.memory.ingest(Array.from({ length: 40 }, (_, i) => turn(i, i % 20 ? `Detail ${i} ${'of the plan '.repeat(60)}` : `The narwhal budget, part ${i}`)));
+    const r = await a.memory.recall({ query: 'narwhal budget part', limit: 2, budget: 1000 });
+    expect(r.items.filter((i) => i.around)).toHaveLength(1);
+    expect(r.text.length / 4).toBeLessThan(1200);
+    const unasked = await a.memory.recall({ query: 'what is the narwhal budget part?', mode: 'auto', budget: 4000 });
+    expect(unasked.items.length).toBeGreaterThan(0);
+    expect(unasked.items.some((i) => i.around)).toBe(false);
+  });
+
   it('limits how much of an answer outside content can fill', async () => {
     const p = await t.person();
     const a = await p.connect('codex');
@@ -278,6 +301,19 @@ describe('found in review', () => {
     expect((await p.owner.brief()).text).toContain('British English');
   });
 
+  it('keeps an old preference in the brief when the user says it again', async () => {
+    const p = await t.person();
+    const said = { text: 'Always answer in British English', kind: 'preference' as const };
+    const { id } = await p.owner.remember({ ...said, since: new Date('2025-01-01') });
+    for (let i = 0; i < 80; i++) await p.owner.remember({ text: `Newer preference number ${i} is described in a sentence of ordinary length`, kind: 'preference', since: new Date('2025-06-01') });
+    expect((await p.owner.brief()).text).not.toContain('British English');
+    expect(await p.owner.remember(said)).toMatchObject({ id, since: '2025-01-01T00:00:00.000Z' });
+    expect((await p.owner.brief()).text).toContain('British English');
+    const copy = await t.person();
+    for await (const lines of p.owner.exportLines()) await copy.owner.restore(lines.trim().split('\n').map((l) => JSON.parse(l)).filter((r) => r.type === 'fact'));
+    expect((await copy.owner.brief()).text).toContain('British English');
+  });
+
   it('applies an edit of capitals or project, and search follows', async () => {
     const p = await t.person();
     const f = await p.owner.remember({ text: 'Uses postgres', project: 'atlas' });
@@ -301,19 +337,6 @@ describe('found in review', () => {
     const p = await t.person();
     const a = await p.connect('codex');
     // Straight into the table: thousands of turns through the front door take twenty seconds.
-  it('keeps an old preference in the brief when the user says it again', async () => {
-    const p = await t.person();
-    const said = { text: 'Always answer in British English', kind: 'preference' as const };
-    const { id } = await p.owner.remember({ ...said, since: new Date('2025-01-01') });
-    for (let i = 0; i < 80; i++) await p.owner.remember({ text: `Newer preference number ${i} is described in a sentence of ordinary length`, kind: 'preference', since: new Date('2025-06-01') });
-    expect((await p.owner.brief()).text).not.toContain('British English');
-    expect(await p.owner.remember(said)).toMatchObject({ id, since: '2025-01-01T00:00:00.000Z' });
-    expect((await p.owner.brief()).text).toContain('British English');
-    const copy = await t.person();
-    for await (const lines of p.owner.exportLines()) await copy.owner.restore(lines.trim().split('\n').map((l) => JSON.parse(l)).filter((r) => r.type === 'fact'));
-    expect((await copy.owner.brief()).text).toContain('British English');
-  });
-
     for (const [i, text] of ['atlas status alpha beta', 'atlas status beta gamma', 'atlas status gamma delta'].entries()) {
       const { vector, length } = toVector(wordPrefix(p.userId), text);
       await t.service.db.admin.query(

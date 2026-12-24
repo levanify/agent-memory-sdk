@@ -25,9 +25,12 @@ const B = 0.75;
 const MEANING = 0.75;
 /** Added when a record is from the days the question names. */
 const ON_THE_DAY = 0.2;
-/** How much of a turn is shown: the best two at length, as they usually hold the answer, and more of the others instead. */
-const FIRST_CHARS = 1000;
+/** How much of a turn is shown: the best two at length, as they usually hold the answer, and longer the more room there is. */
+const firstChars = (budget: number): number => Math.min(2500, Math.max(1000, budget * 0.625));
 const REST_CHARS = 500;
+/** In what room is left, what else the user said in the same conversations: so many of the nearest turns, and so much of each. */
+const AROUND = 8;
+const AROUND_CHARS = 500;
 /** What the agent's side of a turn gets at least, when it has that much to say. */
 const AGENT_SHARE = 0.2;
 /** Outside content may fill at most this share of an answer, however well it matches. */
@@ -70,7 +73,7 @@ export async function search({ query: q, userId, view, embedder, reranker, run }
   let ranked = rank(found, asked, floor, q);
   if (q.mode === 'search' && reranker?.ready && ranked.length > 1) ranked = await reread(ranked, q.query, reranker, (ids) => run((sql) => passages(sql, userId, view, ids)));
   const chosen = choose(ranked, q);
-  return chosen.length ? run((sql) => show(sql, userId, view, chosen, found.weight, q.budget)) : { items: [], ids: [] };
+  return chosen.length ? run((sql) => show(sql, userId, view, chosen, found.weight, q)) : { items: [], ids: [] };
 }
 
 async function understand(q: Query, embedder: Embedder): Promise<{ asked: Asked; floor: number }> {
@@ -176,7 +179,7 @@ function choose(ranked: Ranked[], q: Query): Ranked[] {
 }
 
 /** The chosen records as an agent sees them, as many as fit the budget. One erased since it was found is left out. */
-async function show(sql: Sql, userId: string, view: View, chosen: Ranked[], weight: Map<string, number>, budget: number): Promise<Shown> {
+async function show(sql: Sql, userId: string, view: View, chosen: Ranked[], weight: Map<string, number>, q: Query): Promise<Shown> {
   const found = chosen.map((x) => x.c.id);
   const events = new Map((await sql.query<EventRow>(`select ${EVENT_COLUMNS} from events e where e.user_id = $1 and e.id = any($2::text[])`, [userId, found])).rows.map((r) => [r.id, r]));
   const facts = new Map((await sql.query<{ id: string; text: string; space: string; platform: string; was_id: string | null; was: string | null; was_until: Date | null }>(
@@ -185,21 +188,53 @@ async function show(sql: Sql, userId: string, view: View, chosen: Ranked[], weig
       where f.user_id = $1 and f.id = any($2::text[])`, [userId, found, view.spaces, view.muted])).rows.map((r) => [r.id, r]));
   const out: RecallItem[] = [];
   const ids: string[] = [];
-  let left = budget;
+  /** The first item of each conversation. */
+  const first = new Map<string, RecallItem>();
+  let left = q.budget;
   for (const { c, score } of chosen) {
     const e = events.get(c.id);
     const f = facts.get(c.id);
     const from = e ?? f;
     if (!from) continue;
-    const room = Math.min(out.length < 2 ? FIRST_CHARS : REST_CHARS, left * 4 - 80);
+    const room = Math.min(out.length < 2 ? firstChars(q.budget) : REST_CHARS, left * 4 - 80);
     if (room < 120 && out.length) break;
     const shown = e ? shownTurn(e, weight, Math.max(120, room)) : f!.text + (f!.was ? ` (until ${day(f!.was_until!)}: ${oneLine(f!.was, 200)})` : '');
     left -= estimateTokens(shown) + 20;
     out.push({ id: c.id, type: c.kind, text: shown, at: c.at.toISOString(), platform: from.platform, project: c.project, space: from.space, trust: trustName(c.trust), score: Math.round(score * 1e4) / 1e4 });
     ids.push(c.id, ...(f?.was_id ? [f.was_id] : []));
+    if (c.conversation !== null && !first.has(c.conversation)) first.set(c.conversation, out.at(-1)!);
     if (left <= 0) break;
   }
+  if (q.mode === 'search' && first.size && left > 0) ids.push(...await addAround(sql, userId, view, [...first.values()], [...ids, ...q.exclude], weight, left));
   return { items: out, ids };
+}
+
+/**
+ * The answer is often spread over a conversation of which only one turn matched. What the user said is short
+ * and holds most of it, so it is worth more than whole replies. Best conversation first. Returns the ids used.
+ */
+async function addAround(sql: Sql, userId: string, view: View, items: RecallItem[], shown: string[], weight: Map<string, number>, tokens: number): Promise<string[]> {
+  const { rows } = await sql.query<{ beside: string; id: string; said: string }>(
+    `select e.id as beside, n.id, n.user_text as said from events e cross join lateral (
+       select p.id, p.at, p.user_text from events p
+        where p.user_id = e.user_id and p.platform = e.platform and p.session = e.session and p.user_text <> '' and p.trust > ${TRUST.external} and p.id <> all($5::text[]) and ${visible('p', 3, 4)}
+        order by abs(extract(epoch from p.at - e.at)), p.id limit ${AROUND}) n
+      where e.user_id = $1 and e.id = any($2::text[]) order by n.at, n.id`, [userId, items.map((i) => i.id), view.spaces, view.muted, shown]);
+  const used: string[] = [];
+  for (const item of items) {
+    const said: string[] = [];
+    for (const r of rows) {
+      if (r.beside !== item.id) continue;
+      const text = snippet(oneLine(r.said), weight, AROUND_CHARS);
+      const cost = estimateTokens(text) + (said.length ? 1 : 15);
+      if (cost > tokens) return used;
+      tokens -= cost;
+      said.push(text);
+      item.around = said.join(' / ');
+      used.push(r.id);
+    }
+  }
+  return used;
 }
 
 /** The user's own words come first and nearly whole, because that is where they say what is true of them. */

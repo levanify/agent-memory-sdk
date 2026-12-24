@@ -18,6 +18,7 @@ const exported = async (m: Memory) => {
 /** Every way an agent can read. A new one belongs in this list, and is then covered by the tests below. */
 const READS: Record<string, (m: Memory, ids: { event: string; fact: string }) => Promise<unknown>> = {
   recall: (m) => m.recall({ query: 'aardvark merger' }),
+  'recall, beside a turn it found': (m) => m.recall({ query: 'walrus', limit: 1 }),
   brief: (m) => m.brief({ project: 'x' }),
   facts: (m) => m.facts(),
   sessions: (m) => m.sessions(),
@@ -30,8 +31,10 @@ describe.each(Object.entries(READS))('reading by %s', (name, read) => {
   /** Someone with a turn and a fact about the aardvark merger, and what a reader gets to see of them. */
   async function secret(space: string) {
     const p = await t.person();
-    const writer = await p.connect('codex', { writeSpace: space });
+    const writer = await p.connect('codex', { writeSpace: space, readSpaces: [space, 'personal'] });
     await writer.memory.ingest([turn(1, 'the aardvark merger is secret', { project: 'x' })]);
+    // The same conversation, as far as anyone can see it.
+    await (await p.connect('codex')).memory.ingest([turn(2, 'the walrus is harmless')]);
     const { id } = await writer.memory.remember({ text: 'The aardvark merger closes in May', kind: 'project' });
     const event = (await p.owner.session('codex', 's1'))[0]!.id;
     const seen = async (m: Memory) => JSON.stringify(await read(m, { event, fact: id }).catch((e: Error) => e.message));
