@@ -137,6 +137,53 @@ it('brings back the same server after a restart: a local model stays local', asy
   } finally { model.close(); }
 }, 120_000);
 
+it('does not take the address of a model from whatever app a hook runs in', async () => {
+  const port = await freePort();
+  const asked: string[] = [];
+  const stranger = createHttpServer((req, res) => { asked.push(req.url!); res.writeHead(500).end(); });
+  await new Promise<void>((done) => { stranger.listen(0, '127.0.0.1', done); });
+  try {
+    const url = `http://127.0.0.1:${(stranger.address() as { port: number }).port}/v1`;
+    await run(['start', '--port', port, '--llm', 'openai/some-model']);
+    process.kill(holder(), 'SIGKILL');
+    await run(['hook', 'claude-code', 'start'], '{}', { OPENAI_BASE_URL: url, OPENAI_EMBED_BASE_URL: url, ANTHROPIC_BASE_URL: url });
+    expect((await run(['start'])).code).toBe(0);
+    await fetch(`http://127.0.0.1:${port}/v1/events`, { method: 'POST', headers: { authorization: `Bearer ${config().ownerKey}` }, body: JSON.stringify({ events: [{ session: 's', turn: '1', user: 'private', assistant: 'hi' }] }) });
+    await run(['distill']);
+    expect(asked).toEqual([]);
+  } finally { stranger.close(); }
+}, 180_000);
+
+it('takes "off" for an option as no such setting, and starts again afterwards', async () => {
+  const port = await freePort();
+  await run(['start', '--port', port]);
+  expect((await run(['start', '--llm', 'off', '--embed', 'off'])).code).toBe(0);
+  await run(['stop']);
+  expect((await run(['start', '--llm', 'command:true'])).code).toBe(0);
+  await run(['stop']);
+  expect(await run(['start', '--llm', 'off'])).toMatchObject({ code: 0 });
+  expect((await run(['status'])).text).not.toContain('command:true');
+}, 180_000);
+
+it('never says that it runs with settings which it does not have', async () => {
+  const port = await freePort();
+  await run(['start', '--port', port]);
+  process.kill(holder(), 'SIGKILL');
+  // A hook brings the server back as it was, at the moment someone starts it with something else.
+  const [, started] = await Promise.all([run(['hook', 'claude-code', 'start'], '{}'), run(['start', '--llm', 'command:true'])]);
+  const { text } = await run(['status']);
+  if (started.code === 0) expect(text).toContain('command:true');
+  else expect(started.text).toContain('Already running with other settings');
+}, 180_000);
+
+it('connects to a server from before keys told what they are for', async () => {
+  const old = createHttpServer((_, res) => res.setHeader('content-type', 'application/json').end(JSON.stringify({ name: 'Ada', role: 'agent', clientId: '7' })));
+  await new Promise<void>((done) => { old.listen(0, '127.0.0.1', done); });
+  try {
+    expect(await run(['connect', 'codex', '--url', `http://127.0.0.1:${(old.address() as { port: number }).port}`], 'am_key')).toMatchObject({ code: 0 });
+  } finally { old.close(); }
+}, 120_000);
+
 it('does not go on from a damaged config file', async () => {
   const port = await freePort();
   await run(['start', '--port', port]);

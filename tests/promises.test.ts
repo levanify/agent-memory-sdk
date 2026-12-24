@@ -60,6 +60,32 @@ describe.each(Object.entries(READS))('reading by %s', (name, read) => {
 });
 
 describe('erasing', () => {
+  it('names who read the old wording of a fact that was replaced since', async () => {
+    const p = await t.person();
+    const writer = await p.connect('codex');
+    const old = await writer.memory.remember({ text: 'The clinic is Greenfield', kind: 'profile' });
+    await writer.memory.remember({ text: 'The clinic is Lakeside', kind: 'profile', replaces: [old.id] });
+    const reader = await p.connect('chatgpt');
+    expect((await reader.memory.recall({ query: 'clinic Lakeside' })).text).toContain('Greenfield');
+    expect((await p.owner.eraseFact(old.id, false)).readBy).toContain(reader.client.id);
+  });
+
+  it('reaches a restored fact whose turn was here already under another id', async () => {
+    const model = scripted({ facts: [fact('Has a pet aardvark', [1])] });
+    const a = await openTest({ distiller: model });
+    try {
+      const there = await a.person();
+      await (await there.connect('codex')).memory.ingest([turn(1, 'my aardvark is ill')]);
+      await a.service.distil(there.userId);
+      const here = await t.person();
+      await (await here.connect('codex')).memory.ingest([turn(1, 'my aardvark is ill')]);
+      for (const r of await exported(there.owner)) await here.owner.restore([r]);
+      expect((await here.owner.facts()).total).toBe(1);
+      expect(await here.owner.eraseEvents({ platform: 'codex', session: 's1' })).toMatchObject({ events: 1, facts: 1 });
+      expect((await here.owner.facts()).total).toBe(0);
+    } finally { await a.close(); }
+  });
+
   it('names a reader however much it read at once', async () => {
     const p = await t.person();
     const agent = await p.connect('codex');

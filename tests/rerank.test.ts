@@ -51,6 +51,14 @@ describe('reranking', () => {
     expect(reranker.read[0]).toHaveLength(4);
   });
 
+  it('still returns the other turns of that conversation when there is room, after what was read', async () => {
+    const { memory } = await withTurns(likes('bicycle'), [...Array.from({ length: 8 }, (_, i) => ({ session: 'a', user: `bicycle number ${i}` })), { session: 'b', user: 'one more bicycle in a much longer sentence about other things' }]);
+    const { items } = await memory.recall({ query: 'bicycle', budget: 8000 });
+    expect(items).toHaveLength(9);
+    expect(items.slice(0, 4).some((i) => i.text.includes('one more bicycle'))).toBe(true);
+    expect((await memory.recall({ query: 'bicycle', limit: 4 })).items.some((i) => i.text.includes('one more bicycle'))).toBe(true);
+  });
+
   it('never shows it, or lets it show, what a connection may not see', async () => {
     const reranker = likes('secret');
     const t = await openTest({ reranker });
