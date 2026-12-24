@@ -61,7 +61,7 @@ We tested the container with Compose, and the database as an ordinary admin role
 
 ### On your own computer
 
-`agent-memory start` keeps its options and the settings above that are not secret, so the server comes back the same when an agent restarts it after a reboot. It never writes down an API key. If your key is only set in a terminal, run `agent-memory start` there after a reboot, or distilling waits until you do; `agent-memory status` says so.
+`agent-memory start` keeps its options and the settings above that are not secret, so the server comes back the same when an agent restarts it after a reboot. It takes none of them from the app a hook runs in, and it never writes down an API key. If your key is only set in a terminal, run `agent-memory start` there after a reboot, or distilling waits until you do; `agent-memory status` says so.
 
 | Variable | |
 |---|---|
