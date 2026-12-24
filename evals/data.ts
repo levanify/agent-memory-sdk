@@ -21,10 +21,12 @@ const time = (s: string) => new Date(`${s.replace(/ \(\w+\)/, '').replaceAll('/'
 export const heldOn = (q: Question, i: number): Date => new Date(Date.now() - time(q.question_date) + time(q.haystack_dates[i]!));
 
 export function turnsOf(q: Question): Turn[] {
+  /** Never later than now, and still in order: turns with one time would be sorted by chance, and the score would change from run to run. */
+  const at = (i: number, length: number, n: number) => new Date(Math.min(Date.now() - (length - n) * 1000, heldOn(q, i).getTime() + n * 60_000)).toISOString();
   return q.haystack_sessions.flatMap((session, i) => {
     const out: Turn[] = [];
     for (const m of session) {
-      if (m.role === 'user' || !out.length) out.push({ session: q.haystack_session_ids[i]!, turn: String(out.length), user: '', assistant: '', at: new Date(Math.min(Date.now(), heldOn(q, i).getTime() + out.length * 60_000)).toISOString() });
+      if (m.role === 'user' || !out.length) out.push({ session: q.haystack_session_ids[i]!, turn: String(out.length), user: '', assistant: '', at: at(i, session.length, out.length) });
       const last = out.at(-1)!;
       last[m.role] += (last[m.role] ? '\n' : '') + m.content;
     }
