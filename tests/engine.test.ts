@@ -61,11 +61,11 @@ describe('capture', () => {
   });
 
   it('takes the same time per character however hostile the text', async () => {
-    // Compared with itself, so that a busy computer does not decide. Work that grows with the square would take 64 times as long.
+    // Processor time, and compared with itself, so that a busy computer does not decide. Work that grows with the square would take 64 times as long.
     const time = (unit: string, chars: number) => Math.min(...[1, 2, 3].map(() => {
-      const started = performance.now();
+      const started = process.cpuUsage();
       clean(unit.repeat(chars / unit.length), 16_000);
-      return performance.now() - started;
+      return process.cpuUsage(started).user / 1000;
     }));
     for (const unit of ['a.', 'eyJ-', '<agent-memory>', 'a://', 'password is ', '-----BEGIN PRIVATE KEY-----']) {
       expect(time(unit, 800_000) / Math.max(1, time(unit, 100_000)), unit).toBeLessThan(30);
