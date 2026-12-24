@@ -17,6 +17,10 @@ export const PLATFORMS = [
   { id: 'claude-code', name: 'Claude Code', channel: 'hook', slot: 1 },
   { id: 'codex', name: 'Codex', channel: 'hook', slot: 2 },
   { id: 'antigravity', name: 'Antigravity', channel: 'hook', slot: 3 },
+  { id: 'cursor', name: 'Cursor', channel: 'hook', slot: 0 },
+  { id: 'gemini-cli', name: 'Gemini CLI', channel: 'hook', slot: 0 },
+  { id: 'copilot', name: 'GitHub Copilot', channel: 'hook', slot: 0 },
+  { id: 'muse-code', name: 'Muse Code', channel: 'hook', slot: 0 },
   { id: 'claude', name: 'Claude', channel: 'mcp', slot: 1 },
   { id: 'chatgpt', name: 'ChatGPT', channel: 'mcp', slot: 4 },
   { id: 'manus', name: 'Manus', channel: 'mcp', slot: 5 },
@@ -28,8 +32,6 @@ export const OWNER_PLATFORM = 'agent-memory';
 const ALSO_KNOWN = [
   { id: 'grok', name: 'Grok', slot: 6 },
   { id: 'gemini', name: 'Gemini', slot: 0 },
-  { id: 'cursor', name: 'Cursor', slot: 0 },
-  { id: 'copilot', name: 'Copilot', slot: 0 },
 ];
 const platformById = new Map([...PLATFORMS, ...ALSO_KNOWN].map((p) => [p.id, p]));
 

@@ -10,7 +10,10 @@ services:
     ports: ["127.0.0.1:${PORT:-7490}:7490"]
     environment:
       AGENT_MEMORY_DATABASE_URL: postgres://postgres:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD, for example in .env}@db:5432/postgres
-      AGENT_MEMORY_ORIGIN: ${AGENT_MEMORY_ORIGIN:-http://127.0.0.1:7490}
+      AGENT_MEMORY_ORIGIN: ${AGENT_MEMORY_ORIGIN:-http://127.0.0.1:${PORT:-7490}}
+      # Inside the container these stay as they are, whatever .env says. PORT there chooses the port outside.
+      HOST: 0.0.0.0
+      PORT: "7490"
     # Everything else from docs/self-hosting.md goes in .env as it is.
     env_file: [{ path: .env, required: false }]
   db:

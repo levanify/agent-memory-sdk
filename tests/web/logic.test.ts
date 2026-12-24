@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 // @ts-expect-error The dashboard is plain browser JavaScript and ships without type declarations.
 import * as logic from '../../web/js/logic.js';
+import { HOST_IDS } from '../../src/adapters/hosts/types.js';
 import { FactKind, SpaceName, MAX_FACT_CHARS, TRUST } from '../../src/types.js';
 
 const now = new Date(2026, 11, 24, 15, 0);
@@ -10,6 +11,9 @@ describe('grouping memories', () => {
   it('knows every kind the server has, and the same length limit', () => {
     expect(logic.KINDS.map((k: { kind: string }) => k.kind).sort()).toEqual([...FactKind.options].sort());
     expect(logic.MAX_FACT_CHARS).toBe(MAX_FACT_CHARS);
+  });
+  it('offers every platform that has hooks a key that may send conversations', () => {
+    expect(logic.PLATFORMS.filter((p: { channel: string }) => p.channel === 'hook').map((p: { id: string }) => p.id).sort()).toEqual([...HOST_IDS].sort());
   });
   it('orders groups preferences first, keeps the order inside, and drops empty groups', () => {
     const facts = [{ id: 1, kind: 'note' }, { id: 2, kind: 'preference' }, { id: 3, kind: 'note' }];
