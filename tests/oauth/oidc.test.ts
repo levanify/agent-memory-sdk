@@ -36,7 +36,7 @@ class FakeIssuer {
         return send({ id_token, access_token: 'at', token_type: 'Bearer' });
       }
     }
-    send({}, 404);
+    return send({}, 404);
   });
   async start() {
     await new Promise<void>((done) => this.server.listen(0, '127.0.0.1', done));

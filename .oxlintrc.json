@@ -1,0 +1,36 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  // Only rules that catch mistakes. Formatting and taste are left to whoever writes the code.
+  "plugins": ["typescript", "import"],
+  "options": { "typeAware": true },
+  "categories": { "correctness": "off" },
+  "ignorePatterns": ["dist", "web"],
+  "rules": {
+    "typescript/no-floating-promises": "error",
+    "typescript/no-misused-promises": "error",
+    "typescript/await-thenable": "error",
+    "typescript/switch-exhaustiveness-check": "error",
+    "typescript/no-explicit-any": "error",
+    "typescript/no-unnecessary-condition": "error",
+    "typescript/no-unnecessary-type-assertion": "error",
+    "typescript/restrict-template-expressions": "error",
+    "typescript/only-throw-error": "error",
+    "typescript/ban-ts-comment": "error",
+    "import/no-cycle": "error",
+    "eslint/no-unused-vars": ["error", { "varsIgnorePattern": "^_", "argsIgnorePattern": "^_" }],
+    "eslint/eqeqeq": "error"
+  },
+  "overrides": [
+    // Who may import whom, as in docs/architecture.md. `src/cli.ts` ties everything together and may import all of it.
+    { "files": ["src/types.ts"], "rules": { "eslint/no-restricted-imports": ["error", { "patterns": [{ "group": ["./*", "../*"], "message": "types.ts is what every part shares, so it imports none of them." }] }] } },
+    { "files": ["src/core/**"], "rules": { "eslint/no-restricted-imports": ["error", { "patterns": [
+      { "group": ["../server/**", "../adapters/**", "../client/**", "../importers/**", "../cli/**", "../cli.js"], "message": "core knows nothing of what is built on it. Pass in what it needs." },
+      { "group": ["hono", "hono/*", "@hono/*", "@modelcontextprotocol/*"], "message": "core has no HTTP and no MCP. That belongs in src/server." }] }] } },
+    { "files": ["src/server/**"], "rules": { "eslint/no-restricted-imports": ["error", { "patterns": [{ "group": ["../adapters/**", "../importers/**", "../cli/**", "../../adapters/**", "../../importers/**", "../../cli/**"], "message": "The server runs without the parts that live on a user's computer." }] }] } },
+    { "files": ["src/client/**"], "rules": { "eslint/no-restricted-imports": ["error", { "patterns": [{ "group": ["*", "!../types.js"], "message": "The client library depends on nothing but ../types.js, and on that only for types." }] }] } },
+    { "files": ["src/importers/**"], "rules": { "eslint/no-restricted-imports": ["error", { "patterns": [{ "group": ["../core/**", "../server/**", "../adapters/**", "../client/**", "../cli/**"], "message": "An importer reads files and yields turns. It does not store them." }] }] } },
+    { "files": ["src/adapters/**"], "rules": { "eslint/no-restricted-imports": ["error", { "patterns": [{ "group": ["../core/**", "../server/**", "../importers/**", "../../core/**", "../../server/**", "../../importers/**"], "message": "Hooks load before every prompt and talk to the server over HTTP. Loading the server's code would slow each one." }] }] } },
+    // Tests look into JSON of other programs, and hand async functions to node:http.
+    { "files": ["tests/**"], "rules": { "typescript/no-explicit-any": "off", "typescript/no-misused-promises": "off", "typescript/switch-exhaustiveness-check": "off", "typescript/no-unnecessary-condition": "off", "typescript/restrict-template-expressions": "off" } }
+  ]
+}

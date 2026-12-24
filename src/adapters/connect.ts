@@ -140,7 +140,7 @@ function contextFor(host: Host, options: DisconnectOptions & { command?: string 
 /** Our hooks are known by the end of their command, whichever way the program is started. */
 const isOurs = (id: HostId) => {
   const pattern = new RegExp(` hook ${id} (${HOOK_EVENTS.join('|')})"`);
-  return (item: unknown): boolean => pattern.test(JSON.stringify(item) ?? '');
+  return (item: unknown): boolean => pattern.test(String(JSON.stringify(item)));
 };
 
 function isConnected(host: Host, context: ConnectContext): boolean {

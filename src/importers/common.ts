@@ -175,7 +175,7 @@ export async function* records(path: string, stats: ImportStats): AsyncGenerator
 }
 
 /** Error text for a count: the code alone where there is one, because messages carry file paths. */
-export const reason = (e: unknown): string => (e as NodeJS.ErrnoException)?.code ?? (e instanceof Error ? e.message : 'unknown error');
+export const reason = (e: unknown): string => (e instanceof Error ? (e as NodeJS.ErrnoException).code ?? e.message : 'unknown error');
 
 /** Does any of the first few records of the first few files look right? */
 export async function peek(path: string, wanted: (file: string) => boolean, matches: (record: Json) => boolean): Promise<boolean> {

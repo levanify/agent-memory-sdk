@@ -53,16 +53,16 @@ export async function start(env: Env, options: { port?: number; llm?: string; em
   let pid = holderOf(file);
   const same = before.local && (['port', 'llm', 'embed'] as const).every((k) => (before.local![k] || undefined) === (wanted[k] || undefined)) && (before.local.rerank ?? 'off') === (wanted.rerank ?? 'off');
   if (pid && !same) throw new Error('Already running with other settings. Run "agent-memory stop" first.');
-  let ended = false;
+  const started = { ended: false };
   if (!pid) {
     const child = launch(env, wanted);
     pid = child.pid;
-    child.once('exit', () => { ended = true; });
+    child.once('exit', () => { started.ended = true; });
   }
   // The first start creates the database, which can take a while on a busy computer.
   const until = Date.now() + 120_000;
   while (!(holderOf(file) === pid && await healthy(url, 2000))) {
-    if (ended || Date.now() > until) throw new Error(`The server did not start: ${lastLine(logFile(env))}`);
+    if (started.ended || Date.now() > until) throw new Error(`The server did not start: ${lastLine(logFile(env))}`);
     await new Promise((r) => setTimeout(r, 200));
   }
   const now = readConfig(env);

@@ -31,8 +31,8 @@ if (o.recall) {
     const { userId, ownerKey } = await service.accounts.createUser({ name: q.question_id });
     const memory = service.memory((await service.accounts.principal(ownerKey))!);
     const turns = turnsOf(q);
-    for (let i = 0; i < turns.length; i += 100) await memory.ingest(turns.slice(i, i + 100) as never, { platform: 'chat' });
-    const { text } = await memory.recall({ query: q.question, budget: Number(o.budget) } as never);
+    for (let i = 0; i < turns.length; i += 100) await memory.ingest(turns.slice(i, i + 100), { platform: 'chat' });
+    const { text } = await memory.recall({ query: q.question, budget: Number(o.budget) });
     lines.push(JSON.stringify({ id: q.question_id, text }));
     await service.accounts.deleteUser(userId);
   });

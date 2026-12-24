@@ -39,21 +39,21 @@ async function one(q: Question): Promise<void> {
   const { userId, ownerKey } = await service.accounts.createUser({ name: q.question_id });
   const memory = service.memory((await service.accounts.principal(ownerKey))!);
   const turns = turnsOf(q);
-  for (let i = 0; i < turns.length; i += 100) await memory.ingest(turns.slice(i, i + 100) as never, { platform: 'longmemeval' });
+  for (let i = 0; i < turns.length; i += 100) await memory.ingest(turns.slice(i, i + 100), { platform: 'longmemeval' });
   events += turns.length;
 
   const started = performance.now();
-  const found = await memory.recall({ query: q.question, limit: 20, budget: 8000 } as never);
+  const found = await memory.recall({ query: q.question, limit: 20, budget: 8000 });
   latency.push(performance.now() - started);
   tokens.push(found.text.length / 4);
   const sessionOf = new Map((await service.db.admin.query<{ id: string; session: string }>('select id, session from events where user_id = $1', [userId])).rows.map((r) => [r.id, r.session]));
   score(ours, q, found.items.map((i) => sessionOf.get(i.id)!));
 
-  const own = await memory.recall({ query: q.question, mode: 'auto', budget: 500 } as never);
+  const own = await memory.recall({ query: q.question, mode: 'auto', budget: 500 });
   const stranger = questions[(questions.indexOf(q) + 1) % questions.length]!;
-  const other = await memory.recall({ query: stranger.question, mode: 'auto', budget: 500 } as never);
+  const other = await memory.recall({ query: stranger.question, mode: 'auto', budget: 500 });
   const long = turnsOf(stranger).map((t) => t.user).find((text) => { const n = text.split(/\s+/).length; return n >= 80 && n <= 500; });
-  if (long && (await memory.recall({ query: long, mode: 'auto', budget: 500 } as never)).items.length) unasked.long++;
+  if (long && (await memory.recall({ query: long, mode: 'auto', budget: 500 })).items.length) unasked.long++;
   unasked.n++;
   if (own.items.some((i) => q.answer_session_ids.includes(sessionOf.get(i.id)!))) unasked.right++;
   if (other.items.length) { unasked.other++; unasked.tokens += other.text.length / 4; }

@@ -322,7 +322,7 @@ describe('found in review', () => {
 
     const q = await t.person('Same person, new server');
     expect(await q.owner.restore(lines as never)).toEqual({ stored: 1, facts: 3, duplicates: 0, erased: 0 });
-    const strip = (rows: Record<string, unknown>[]) => rows.map(({ client, ...r }) => r);
+    const strip = (rows: Record<string, unknown>[]) => rows.map(({ client: _, ...r }) => r);
     expect(strip(await dump(q.owner))).toEqual(strip(lines));
     expect(await q.owner.restore(lines as never)).toEqual({ stored: 0, facts: 0, duplicates: 4, erased: 0 });
     const c = await q.connect('claude-code', { writeSpace: 'work' });

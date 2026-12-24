@@ -38,7 +38,7 @@ function visible(m: Json, role: string): string {
 function* readConversation(c: Json, stats: ImportStats): Generator<Item> {
   const session = str(c.conversation_id) || str(c.id);
   if (!session || !isObject(c.mapping)) { skip(stats, 'conversation without an id or messages'); return; }
-  const nodes = c.mapping as Json;
+  const nodes = c.mapping;
   const message = (id: string): Json => obj(obj(nodes[id]).message);
   const parents = new Map<string, string | undefined>();
   for (const [id, node] of Object.entries(nodes)) parents.set(id, str(obj(node).parent) || undefined);

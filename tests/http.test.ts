@@ -23,9 +23,9 @@ describe('REST', () => {
   it('serves the whole life of a memory through the client library', async () => {
     const p = await t.person();
     const owner = sdk(p.ownerKey);
-    const { client, token } = await owner.createClient({ name: 'Codex', platform: 'codex' } as never);
+    const { client, token } = await owner.createClient({ name: 'Codex', platform: 'codex' });
     const agent = sdk(token);
-    expect(await agent.ingest({ session: 's', turn: '1', user: 'atlas ships in march', assistant: 'ok' } as never)).toMatchObject({ stored: 1 });
+    expect(await agent.ingest({ session: 's', turn: '1', user: 'atlas ships in march', assistant: 'ok' })).toMatchObject({ stored: 1 });
     expect((await agent.recall('atlas')).items).toHaveLength(1);
     expect(await owner.consolidate()).toEqual({ events: 1, facts: 1 });
     expect((await agent.brief()).text).toContain('Atlas ships in March');
@@ -43,7 +43,7 @@ describe('REST', () => {
     const p = await t.person();
     const agent = sdk((await p.connect('codex')).token);
     for (const attempt of [() => agent.clients(), () => agent.stats(), () => agent.export(), () => agent.consolidate(), () => agent.eraseSession('codex', 's'),
-      () => agent.eraseFact('f_x'), () => agent.updateFact('f_x', { text: 'y' }), () => agent.import({ platform: 'x' }), () => agent.createClient({ name: 'x', platform: 'x' } as never)]) {
+      () => agent.eraseFact('f_x'), () => agent.updateFact('f_x', { text: 'y' }), () => agent.import({ platform: 'x' }), () => agent.createClient({ name: 'x', platform: 'x' })]) {
       await expect(attempt()).rejects.toMatchObject({ status: 403 });
     }
   });
@@ -96,7 +96,7 @@ describe('dashboard sign-in', () => {
 describe('MCP', () => {
   const connect = async (token: string) => {
     const c = new Client({ name: 'test', version: '1' });
-    await c.connect(new StreamableHTTPClientTransport(new URL(`${origin}/mcp`), { fetch: viaApp as never, requestInit: { headers: { authorization: `Bearer ${token}` } } }));
+    await c.connect(new StreamableHTTPClientTransport(new URL(`${origin}/mcp`), { fetch: viaApp, requestInit: { headers: { authorization: `Bearer ${token}` } } }));
     return c;
   };
   const said = (r: unknown) => (r as { content: { text: string }[] }).content[0]!.text;

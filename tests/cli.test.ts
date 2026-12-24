@@ -19,7 +19,7 @@ const freePort = (): Promise<string> => new Promise((resolve) => { const s = cre
 const config = () => JSON.parse(readFileSync(join(home, 'm/config.json'), 'utf8'));
 const holder = (): number => JSON.parse(readFileSync(join(home, 'm/data.lock'), 'utf8')).pid;
 
-beforeAll(() => { execFileSync(process.execPath, [join(root, 'node_modules/typescript/bin/tsc'), '-p', root]); }, 60_000);
+beforeAll(() => { execFileSync(process.execPath, [join(root, 'node_modules/typescript/bin/tsc'), '-p', join(root, 'tsconfig.build.json')]); }, 60_000);
 beforeEach(() => { home = mkdtempSync(join(tmpdir(), 'am-cli-')); });
 afterEach(async () => { await run(['stop']); rmSync(home, { recursive: true, force: true }); }, 30_000);
 

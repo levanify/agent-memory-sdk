@@ -3,6 +3,7 @@
  * this process with files in a folder. The SQL is the same for both.
  */
 import { mkdir } from 'node:fs/promises';
+import type { Transaction } from '@electric-sql/pglite';
 import { lock, lockFile } from './lock.js';
 import { MIGRATIONS } from './schema.js';
 
@@ -98,7 +99,7 @@ async function embedded(path: string): Promise<Driver> {
     unlock = lock(lockFile(path));
   }
   const db = await PGlite.create({ ...(path === 'memory:' ? {} : { dataDir: path }), extensions: { vector } }).catch((e) => { unlock(); throw e; });
-  const over = (c: { query: typeof db.query; exec: typeof db.exec }) => ({
+  const over = (c: Pick<Transaction, 'query' | 'exec'>) => ({
     query: async <T>(text: string, params?: unknown[]) => {
       const r = await c.query<T>(text, params);
       // Unlike a server, it reports 0 affected rows for a select.
@@ -106,5 +107,5 @@ async function embedded(path: string): Promise<Driver> {
     },
     exec: async (sql: string) => { await c.exec(sql); },
   });
-  return { ...over(db as never), tx: (run) => db.transaction((c) => run(over(c as never))) as never, close: () => db.close().finally(unlock) };
+  return { ...over(db), tx: (run) => db.transaction((c) => run(over(c))), close: () => db.close().finally(unlock) };
 }

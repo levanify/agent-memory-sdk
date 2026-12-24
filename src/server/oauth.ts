@@ -117,7 +117,7 @@ export function createOAuth(options: OAuthOptions, fetchDocument?: (url: URL) =>
   /** The app's address with our answer added. `iss` lets the app notice an answer from the wrong server (RFC 9207). */
   function answerUrl(r: AuthRequest, answer: Record<string, string>): string {
     const params = new URLSearchParams({ ...answer, ...(r.state !== null && { state: r.state }), iss: origin });
-    return `${r.redirectUri}${r.redirectUri.includes('?') ? '&' : '?'}${params}`;
+    return `${r.redirectUri}${r.redirectUri.includes('?') ? '&' : '?'}${params.toString()}`;
   }
   const cancelUrl = (r: AuthRequest) => answerUrl(r, { error: 'access_denied', error_description: 'The user did not approve the connection.' });
 

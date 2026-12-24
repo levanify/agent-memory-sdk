@@ -112,7 +112,7 @@ export class MemoryClient {
 const seg = encodeURIComponent;
 function search(query: Query): string {
   const pairs = Object.entries(query).filter((p): p is [string, string | number | boolean] => p[1] !== undefined);
-  return pairs.length ? `?${new URLSearchParams(pairs.map(([k, v]) => [k, String(v)]))}` : '';
+  return pairs.length ? `?${new URLSearchParams(pairs.map(([k, v]) => [k, String(v)])).toString()}` : '';
 }
 
 export interface ConversationOptions {
