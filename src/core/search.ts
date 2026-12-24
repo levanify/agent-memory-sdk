@@ -59,15 +59,18 @@ interface Args {
 }
 interface Ranked { c: Candidate; /** Of words and meaning alone. */ match: number; score: number }
 
-export async function search({ query: q, userId, view, embedder, reranker, run }: Args): Promise<RecallItem[]> {
+/** What was found, and the ids of all that is shown in it: with a fact also the one it replaced. */
+export interface Shown { items: RecallItem[]; ids: string[] }
+
+export async function search({ query: q, userId, view, embedder, reranker, run }: Args): Promise<Shown> {
   const { asked, floor } = await understand(q, embedder);
-  if (!asked.words.length && !asked.vector && !asked.when) return [];
+  if (!asked.words.length && !asked.vector && !asked.when) return { items: [], ids: [] };
 
   const found = await run((sql) => findCandidates(sql, userId, view, asked));
   let ranked = rank(found, asked, floor, q);
   if (q.mode === 'search' && reranker?.ready && ranked.length > 1) ranked = await reread(ranked, q.query, reranker, (ids) => run((sql) => passages(sql, userId, view, ids)));
   const chosen = choose(ranked, q);
-  return chosen.length ? run((sql) => show(sql, userId, view, chosen, found.weight, q.budget)) : [];
+  return chosen.length ? run((sql) => show(sql, userId, view, chosen, found.weight, q.budget)) : { items: [], ids: [] };
 }
 
 async function understand(q: Query, embedder: Embedder): Promise<{ asked: Asked; floor: number }> {
@@ -110,16 +113,17 @@ function rank({ rows, weight, asked: weightAsked, averageLength }: Found, { vect
   return q.mode === 'auto' && ranked.length > ROUTINE ? [] : ranked;
 }
 
-/** The same records, the best of them in the order a reranker and our own score agree on. Unchanged if it has no opinion. */
+/** The best records, in the order a reranker and our own score agree on, then what was not read for the sake of variety. Unchanged if it has no opinion. */
 async function reread(ranked: Ranked[], question: string, reranker: Reranker, read: (ids: string[]) => Promise<Map<string, string>>): Promise<Ranked[]> {
   const perConversation = new Map<string, number>();
   const best: Ranked[] = [];
+  const unread: Ranked[] = [];
   for (const r of ranked) {
     if (best.length >= REREAD) break;
     const { conversation } = r.c;
     if (conversation !== null) {
       const n = perConversation.get(conversation) ?? 0;
-      if (n >= REREAD_PER_CONVERSATION) continue;
+      if (n >= REREAD_PER_CONVERSATION) { unread.push(r); continue; }
       perConversation.set(conversation, n + 1);
     }
     best.push(r);
@@ -128,8 +132,16 @@ async function reread(ranked: Ranked[], question: string, reranker: Reranker, re
   const readable = best.filter((r) => texts.has(r.c.id));
   const opinions = await reranker.score(question, readable.map((r) => texts.get(r.c.id)!));
   if (!opinions) return ranked;
-  // Only what was read: the rest has no score on this scale, and was weaker to begin with.
-  return readable.map((r, i) => ({ ...r, score: 1 / (1 + Math.exp(-(opinions[i]! / RERANK_SPREAD + r.score))) })).sort((a, b) => b.score - a.score);
+  const reread = readable.map((r, i) => ({ ...r, score: 1 / (1 + Math.exp(-(opinions[i]! / RERANK_SPREAD + r.score))) }));
+  // The other turns of a conversation were weaker than those read, so they get a share of the least of these.
+  const least = new Map<string, { before: number; after: number }>();
+  readable.forEach((r, i) => {
+    const { conversation } = r.c;
+    if (conversation !== null) least.set(conversation, { before: r.score, after: Math.min(least.get(conversation)?.after ?? 1, reread[i]!.score) });
+  });
+  const others = unread.flatMap((r) => { const l = least.get(r.c.conversation!); return l ? [{ ...r, score: l.after * r.score / l.before }] : []; });
+  const byScore = (a: Ranked, b: Ranked) => b.score - a.score;
+  return [...reread.sort(byScore), ...others.sort(byScore)];
 }
 
 const LONG_DAY = new Intl.DateTimeFormat('en-GB', { weekday: 'long', day: '2-digit', month: 'long', year: 'numeric', timeZone: 'UTC' });
@@ -155,7 +167,8 @@ function choose(ranked: Ranked[], q: Query): Ranked[] {
   const chosen: Ranked[] = [];
   let external = 0;
   for (const r of ranked) {
-    if (chosen.length >= q.limit || r.score < best * (q.mode === 'auto' ? 0.5 : 0.1)) break;
+    if (chosen.length >= q.limit) break;
+    if (r.score < best * (q.mode === 'auto' ? 0.5 : 0.1)) continue;
     if (r.c.trust === TRUST.external && ++external > mostExternal) continue;
     chosen.push(r);
   }
@@ -163,14 +176,15 @@ function choose(ranked: Ranked[], q: Query): Ranked[] {
 }
 
 /** The chosen records as an agent sees them, as many as fit the budget. One erased since it was found is left out. */
-async function show(sql: Sql, userId: string, view: View, chosen: Ranked[], weight: Map<string, number>, budget: number): Promise<RecallItem[]> {
-  const ids = chosen.map((x) => x.c.id);
-  const events = new Map((await sql.query<EventRow>(`select ${EVENT_COLUMNS} from events e where e.user_id = $1 and e.id = any($2::text[])`, [userId, ids])).rows.map((r) => [r.id, r]));
-  const facts = new Map((await sql.query<{ id: string; text: string; space: string; platform: string; was: string | null; was_until: Date | null }>(
-    `select f.id, f.text, f.space, f.platform, o.text as was, o.until as was_until from facts f
-       left join lateral (select text, until from facts p where p.user_id = f.user_id and p.replaced_by = f.id and ${visible('p', 3, 4)} order by p.until desc limit 1) o on true
-      where f.user_id = $1 and f.id = any($2::text[])`, [userId, ids, view.spaces, view.muted])).rows.map((r) => [r.id, r]));
+async function show(sql: Sql, userId: string, view: View, chosen: Ranked[], weight: Map<string, number>, budget: number): Promise<Shown> {
+  const found = chosen.map((x) => x.c.id);
+  const events = new Map((await sql.query<EventRow>(`select ${EVENT_COLUMNS} from events e where e.user_id = $1 and e.id = any($2::text[])`, [userId, found])).rows.map((r) => [r.id, r]));
+  const facts = new Map((await sql.query<{ id: string; text: string; space: string; platform: string; was_id: string | null; was: string | null; was_until: Date | null }>(
+    `select f.id, f.text, f.space, f.platform, o.id as was_id, o.text as was, o.until as was_until from facts f
+       left join lateral (select id, text, until from facts p where p.user_id = f.user_id and p.replaced_by = f.id and ${visible('p', 3, 4)} order by p.until desc limit 1) o on true
+      where f.user_id = $1 and f.id = any($2::text[])`, [userId, found, view.spaces, view.muted])).rows.map((r) => [r.id, r]));
   const out: RecallItem[] = [];
+  const ids: string[] = [];
   let left = budget;
   for (const { c, score } of chosen) {
     const e = events.get(c.id);
@@ -182,9 +196,10 @@ async function show(sql: Sql, userId: string, view: View, chosen: Ranked[], weig
     const shown = e ? shownTurn(e, weight, Math.max(120, room)) : f!.text + (f!.was ? ` (until ${day(f!.was_until!)}: ${oneLine(f!.was, 200)})` : '');
     left -= estimateTokens(shown) + 20;
     out.push({ id: c.id, type: c.kind, text: shown, at: c.at.toISOString(), platform: from.platform, project: c.project, space: from.space, trust: trustName(c.trust), score: Math.round(score * 1e4) / 1e4 });
+    ids.push(c.id, ...(f?.was_id ? [f.was_id] : []));
     if (left <= 0) break;
   }
-  return out;
+  return { items: out, ids };
 }
 
 /** The user's own words come first and nearly whole, because that is where they say what is true of them. */

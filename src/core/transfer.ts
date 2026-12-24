@@ -31,10 +31,11 @@ export async function* exportLines(run: Run, userId: string, muted: string[]): A
     last = rows.at(-1)!.id;
   }
   for (let last = ''; ;) {
-    const rows = (await run((sql) => sql.query<FactRow & { model: string | null; reviewed: boolean }>(
-      `select ${FACT_COLUMNS}, f.distilled_by as model, f.reviewed_at is not null as reviewed from facts f where f.user_id = $1 and f.id > $2 and ${heard('f', 3)} order by f.id limit ${page}`, [userId, last, muted]))).rows;
+    const rows = (await run((sql) => sql.query<FactRow & { model: string | null; reviewed: boolean; turns: string[] }>(
+      `select ${FACT_COLUMNS}, f.distilled_by as model, f.reviewed_at is not null as reviewed,
+        array(select e.source_key from fact_sources s join events e on e.user_id = s.user_id and e.id = s.event_id where s.user_id = f.user_id and s.fact_id = f.id) as turns from facts f where f.user_id = $1 and f.id > $2 and ${heard('f', 3)} order by f.id limit ${page}`, [userId, last, muted]))).rows;
     if (!rows.length) break;
-    yield rows.map((r) => `${JSON.stringify({ type: 'fact', ...toFact(r), model: r.model, reviewed: r.reviewed } satisfies SavedRecord)}\n`).join('');
+    yield rows.map((r) => `${JSON.stringify({ type: 'fact', ...toFact(r), turns: r.turns, model: r.model, reviewed: r.reviewed } satisfies SavedRecord)}\n`).join('');
     last = rows.at(-1)!.id;
   }
 }
@@ -64,8 +65,8 @@ export async function restore(sql: Sql, user: string, records: z.output<typeof S
     } else {
       if (await wasErased(sql, user, r.text)) { result.erased++; continue; }
       // The rule of `erase`: a fact goes with any of its turns, and the turns that stayed are distilled again.
-      if (r.sources.length && (await sql.query('select 1 from tombstones where user_id = $1 and source_key = any($2::text[]) limit 1', [user, r.sources.map(turnKey)])).count) {
-        await sql.query('update events set distilled_at = null where user_id = $1 and id = any($2::text[]) and not sealed', [user, r.sources]);
+      if (r.sources.length && (await sql.query('select 1 from tombstones where user_id = $1 and source_key = any($2::text[]) limit 1', [user, [...r.sources.map(turnKey), ...r.turns]])).count) {
+        await sql.query('update events set distilled_at = null where user_id = $1 and (id = any($2::text[]) or source_key = any($3::text[])) and not sealed', [user, r.sources, r.turns]);
         result.erased++;
         continue;
       }
@@ -75,7 +76,7 @@ export async function restore(sql: Sql, user: string, records: z.output<typeof S
          values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16::tsvector, $17, $18, case when $19 then now() end) on conflict do nothing`,
         [user, r.id, r.text, r.kind, r.status, r.space, r.project, TRUST[r.trust], r.platform, r.model, r.since, r.until, r.replacedBy, r.disputes, hashText(r.text), vector, length, r.createdAt, r.reviewed]);
       if (!count) { result.duplicates++; continue; }
-      await sql.query('insert into fact_sources (user_id, fact_id, event_id) select $1, $2, id from events where user_id = $1 and id = any($3::text[])', [user, r.id, r.sources]);
+      await sql.query('insert into fact_sources (user_id, fact_id, event_id) select $1, $2, id from events where user_id = $1 and (id = any($3::text[]) or source_key = any($4::text[]))', [user, r.id, r.sources, r.turns]);
       result.facts++;
       added.push(r.id);
     }

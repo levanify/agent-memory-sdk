@@ -95,7 +95,9 @@ export const SavedRecord = z.discriminatedUnion('type', [
   z.object({
     type: z.literal('fact'), id: RecordId, text: z.string().transform(line).pipe(z.string().min(1).max(MAX_FACT_CHARS)), kind: FactKind, status: FactStatus, space: SpaceName,
     project: Project.nullable(), trust: Trust, platform: Id, since: z.coerce.date(), until: z.coerce.date().nullable(), replacedBy: RecordId.nullable(), disputes: RecordId.nullable(),
-    createdAt: z.coerce.date(), sources: z.array(RecordId).max(10_000), model: z.string().max(200).nullable(), reviewed: z.boolean(),
+    createdAt: z.coerce.date(), sources: z.array(RecordId).max(10_000),
+    /** The same turns by where they come from, since a server that has them already may know them by other ids. Not in exports from before 0.3. */
+    turns: z.array(z.string().min(1).max(1000)).max(10_000).default([]), model: z.string().max(200).nullable(), reviewed: z.boolean(),
   }),
   z.object({ type: z.literal('erased'), key: z.string().min(1).max(1000), hash: z.string().max(100).nullable(), at: z.coerce.date().nullable() }),
 ]);
@@ -236,7 +238,8 @@ export interface Client {
 }
 
 /** Who a token belongs to. */
-export interface Me { name: string; role: Role; channel: Client['channel']; clientId: string }
+/** `channel` says what the key is for. Servers before 0.3 do not send it. */
+export interface Me { name: string; role: Role; channel?: Client['channel']; clientId: string }
 
 export const ClientInput = z.object({
   name: z.string().transform(line).pipe(z.string().min(1).max(80)),

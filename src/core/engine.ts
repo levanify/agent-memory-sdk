@@ -237,8 +237,8 @@ export class Memory {
   async recall(input: RecallQuery): Promise<RecallResult> {
     const q = RecallQuery.parse(input);
     const view = await this.seen();
-    const items = await search({ query: q, userId: this.who.userId, view, ...this.models, run: (work) => this.run(work) });
-    if (items.length) await this.run((sql) => this.shown(sql, items.map((i) => i.id)));
+    const { items, ids } = await search({ query: q, userId: this.who.userId, view, ...this.models, run: (work) => this.run(work) });
+    if (ids.length) await this.run((sql) => this.shown(sql, ids));
     return {
       items,
       text: wrap(items.map((i) => `- [${i.id}, ${day(i.at)}, ${i.platform}${i.project ? `, ${oneLine(i.project, 60)}` : ''}${i.trust === 'external' ? ', from outside content' : ''}] ${i.text}`), INTRO),
