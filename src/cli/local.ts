@@ -1,7 +1,7 @@
 /** The server on this computer: started in the background, one per user, with its files under ~/.agent-memory. */
 import { spawn, type ChildProcess } from 'node:child_process';
 import { closeSync, mkdirSync, openSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { configFile, memoryHome, readConfig as readConfigFile, saveConfig as saveConfigFile, type Config, type Env } from '../adapters/home.js';
 import type { Accounts } from '../core/accounts.js';
 import { alive, holderOf, lockFile } from '../core/lock.js';
@@ -27,8 +27,9 @@ export type StartOptions = Pick<Settings, (typeof OPTIONS)[number]> & { port?: n
 
 const pick = (names: readonly Setting[], value: (name: Setting) => string | undefined): Settings =>
   Object.fromEntries(names.flatMap((n) => { const v = value(n); return v === undefined ? [] : [[n, v]]; }));
-/** Not set, empty and "off" are the same. */
-const sameSettings = (a: Settings, b: Settings): boolean => NAMES.every((n) => (a[n] || 'off') === (b[n] || 'off'));
+/** Empty and "off" both mean not set. */
+const without = (value: string | undefined): string | undefined => (value === 'off' ? undefined : value || undefined);
+const sameSettings = (a: Settings, b: Settings): boolean => NAMES.every((n) => without(a[n]) === without(b[n]));
 
 export interface LocalConfig extends Config {
   /** Key of the server at `url`, which may be this one or another. */
@@ -60,8 +61,8 @@ function launch(env: Env, local: NonNullable<LocalConfig['local']>): ChildProces
     detached: true, stdio: ['ignore', log, log],
     env: {
       ...env, AGENT_MEMORY_DATABASE_URL: '', AGENT_MEMORY_ORIGIN: '', HOST: '127.0.0.1', PORT: String(local.port),
-      ...Object.fromEntries(OPTIONS.map((n) => [SETTINGS[n], ''])),
-      ...Object.fromEntries(NAMES.flatMap((n) => (local[n] === undefined ? [] : [[SETTINGS[n], local[n]]]))),
+      // Also those that are not set. The app around a hook may have an address of its own for a model, which is not where this memory goes.
+      ...Object.fromEntries(NAMES.map((n) => [SETTINGS[n], without(local[n]) ?? ''])),
     },
   });
   child.unref();
@@ -74,17 +75,18 @@ export async function start(env: Env, { port, ...options }: StartOptions): Promi
   const before = readConfig(env);
   const saved: Settings = before.local ?? {};
   const given: Settings = options;
-  const now = (n: Setting) => env[SETTINGS[n]];
-  const wanted = {
-    port: port ?? before.local?.port ?? DEFAULT_PORT,
-    // An option counts until another one is given. The rest follows the environment, whenever it says something.
-    ...pick(OPTIONS, now), ...pick(NAMES, (n) => saved[n]), ...pick(NAMES.filter((n) => !OPTIONS.some((o) => o === n)), now), ...pick(OPTIONS, (n) => given[n]),
-  };
+  // A folder is meant from here, and a hook may start the server from anywhere.
+  const now = (n: Setting) => (n === 'models' && env[SETTINGS[n]] ? resolve(env[SETTINGS[n]]!) : env[SETTINGS[n]]);
+  // An option counts until another one is given. The rest follows the environment, whenever it says something.
+  const asked: Settings = { ...pick(OPTIONS, now), ...pick(NAMES, (n) => saved[n]), ...pick(NAMES.filter((n) => !OPTIONS.some((o) => o === n)), now), ...pick(OPTIONS, (n) => given[n]) };
+  const wanted = { port: port ?? before.local?.port ?? DEFAULT_PORT, ...pick(NAMES, (n) => without(asked[n])) };
   const url = urlOf(wanted.port);
   const file = lockFile(dataDir(env));
   let pid = holderOf(file);
-  const same = before.local && before.local.port === wanted.port && sameSettings(before.local, wanted);
-  if (pid && !same) throw new Error('Already running with other settings. Run "agent-memory stop" first.');
+  /** Whatever a hook starts has the settings in the config file. */
+  const same = () => { const { local } = readConfig(env); return local?.port === wanted.port && sameSettings(local, wanted); };
+  const other = 'Already running with other settings. Run "agent-memory stop" first.';
+  if (pid && !same()) throw new Error(other);
   const ours = { ended: 0 };
   if (!pid) {
     const child = launch(env, wanted);
@@ -95,11 +97,13 @@ export async function start(env: Env, { port, ...options }: StartOptions): Promi
   const until = Date.now() + 120_000;
   while (!(holderOf(file) === pid && await healthy(url, 2000))) {
     if (ours.ended) {
+      // A hook may have started one a moment before, which has the port already and the database soon. That one will do, if it is the same.
+      const holder = holderOf(file);
+      if (holder !== undefined && readConfig(env).local && !same()) throw new Error(other);
       const problem = lastLine(logFile(env));
-      // A hook may have started one a moment before, which has the port already and the database soon. That one will do.
-      const beaten = same && /in use|already open/.test(problem) && Date.now() < ours.ended + 20_000;
-      if (!beaten && holderOf(file) === undefined) throw new Error(`The server did not start: ${problem}`);
-      pid = holderOf(file) ?? pid;
+      const beaten = /in use|already open/.test(problem) && Date.now() < ours.ended + 20_000;
+      if (!beaten && holder === undefined) throw new Error(`The server did not start: ${problem}`);
+      pid = holder ?? pid;
     }
     if (Date.now() > until) throw new Error(`The server did not start: ${lastLine(logFile(env))}`);
     await new Promise((r) => setTimeout(r, 200));

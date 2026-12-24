@@ -139,7 +139,7 @@ async function main(): Promise<void> {
         const { MemoryClient } = await import('./client/index.js');
         const { channel } = await new MemoryClient({ url, token }).me();
         // Hooks send whole turns, which the server takes from no other kind of key. It would refuse each one, and nobody would see it.
-        if (hostFor(platform) && channel !== 'hook') throw new Error(`This is not a key for ${hostFor(platform)!.name}. Choose ${hostFor(platform)!.name} when you add the connection in the dashboard, and use the key it shows.`);
+        if (hostFor(platform) && (channel ?? 'hook') !== 'hook') throw new Error(`This is not a key for ${hostFor(platform)!.name}. Choose ${hostFor(platform)!.name} when you add the connection in the dashboard, and use the key it shows.`);
         return report(connect(platform, { scope: flags.project ? 'project' : 'user', dryRun: flags['dry-run'], url, token }), flags['dry-run']);
       }
       if (!config.url) throw new Error('Run "agent-memory start" first, or "agent-memory login <url>".');
