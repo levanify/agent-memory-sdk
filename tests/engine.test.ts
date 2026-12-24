@@ -54,10 +54,14 @@ describe('capture', () => {
   });
 
   it('takes the same time per character however hostile the text', async () => {
-    for (const unit of ['a.', 'eyJ-', '<agent-memory>', 'a://', 'password is ', '-----BEGIN PRIVATE KEY-----']) {
+    // Compared with itself, so that a busy computer does not decide. Work that grows with the square would take 64 times as long.
+    const time = (unit: string, chars: number) => Math.min(...[1, 2, 3].map(() => {
       const started = performance.now();
-      clean(unit.repeat(2_000_000 / unit.length), 16_000);
-      expect(performance.now() - started, unit).toBeLessThan(1500);
+      clean(unit.repeat(chars / unit.length), 16_000);
+      return performance.now() - started;
+    }));
+    for (const unit of ['a.', 'eyJ-', '<agent-memory>', 'a://', 'password is ', '-----BEGIN PRIVATE KEY-----']) {
+      expect(time(unit, 800_000) / Math.max(1, time(unit, 100_000)), unit).toBeLessThan(30);
     }
   });
 
@@ -265,7 +269,7 @@ describe('found in review', () => {
     await p.owner.remember({ text: 'Always answer in British English', kind: 'preference', since: new Date('2025-01-01') });
     for (let i = 0; i < 210; i++) await p.owner.remember({ text: `Note number ${i}` });
     expect((await p.owner.brief()).text).toContain('British English');
-  }, 30_000);
+  });
 
   it('applies an edit of capitals or project, and search follows', async () => {
     const p = await t.person();

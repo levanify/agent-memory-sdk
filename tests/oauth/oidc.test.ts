@@ -1,8 +1,11 @@
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import type { Hono } from 'hono';
 import { exportJWK, generateKeyPair, SignJWT, type JWTPayload } from 'jose';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { authorizeUrl, Browser, pkce, register, setup, ticketOf, token } from './helpers.js';
+import { createApp } from '../../src/server/http.js';
+import { openTest } from '../helpers.js';
+import { authorizeUrl, Browser, ORIGIN, pkce, register, setup, ticketOf, token } from './helpers.js';
 import { createHash } from 'node:crypto';
 
 /** A small identity provider that signs in whoever `claims` says. */
@@ -135,4 +138,20 @@ it('says so when the provider is down or refuses, and offers the way back', asyn
   const page = await o.browser.get(`/authorize/callback?error=access_denied&state=${state}`);
   expect(page.html).toContain('You were not signed in.');
   expect(page.html).toContain('Return to claude.ai');
+});
+
+it('gives someone new an account only where registration is open', async () => {
+  const t = await openTest();
+  try {
+    for (const openRegistration of [false, true]) {
+      const app = await createApp({ service: t.service, origin: ORIGIN, webDir: 'web', oidc: { issuer: idp.url, clientId: 'memory', clientSecret: 's+cret' }, openRegistration }) as unknown as Hono;
+      const browser = new Browser(app);
+      const { body: client } = await register(app);
+      const page = await browser.get(authorizeUrl(client.client_id, pkce().challenge));
+      const leave = await browser.post('/authorize/sign-in', { ticket: ticketOf(page) });
+      const consent = await browser.get(idp.signIn(leave.location!));
+      expect(ticketOf(consent) !== '', consent.html).toBe(openRegistration);
+      expect(await t.service.accounts.listUsers()).toHaveLength(openRegistration ? 1 : 0);
+    }
+  } finally { await t.close(); }
 });

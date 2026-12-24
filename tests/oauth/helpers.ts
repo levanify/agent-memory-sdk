@@ -63,10 +63,10 @@ export function setup(options: Partial<OAuthOptions> = {}, fetchDocument?: (url:
 /** Just enough browser: cookies, forms, and an Origin header on POST. */
 export class Browser {
   cookies = new Map<string, string>();
-  constructor(private readonly app: Hono) {}
+  constructor(private readonly app: Hono, private readonly origin = ORIGIN) {}
 
   async get(url: string): Promise<Page> { return this.send(url, {}); }
-  async post(path: string, form: Record<string, string | string[]>, headers: Record<string, string> = { origin: ORIGIN }): Promise<Page> {
+  async post(path: string, form: Record<string, string | string[]>, headers: Record<string, string> = { origin: this.origin }): Promise<Page> {
     const body = new URLSearchParams();
     for (const [k, v] of Object.entries(form)) for (const one of [v].flat()) body.append(k, one);
     return this.send(path, { method: 'POST', body, headers });
@@ -106,9 +106,9 @@ export function authorizeUrl(clientId: string, challenge: string, more: Record<s
 }
 
 /** Sign in with the owner key and approve. Returns the address the app is sent back to. */
-export async function approve(browser: Browser, url: string, choice: Record<string, string | string[]> = { write: 'personal' }): Promise<URL> {
+export async function approve(browser: Browser, url: string, choice: Record<string, string | string[]> = { write: 'personal' }, key = OWNER_KEY): Promise<URL> {
   const signIn = await browser.get(url);
-  const consent = await browser.post('/authorize/sign-in', { ticket: ticketOf(signIn), key: OWNER_KEY });
+  const consent = await browser.post('/authorize/sign-in', { ticket: ticketOf(signIn), key });
   const done = await browser.post('/authorize/consent', { ticket: ticketOf(consent), action: 'allow', ...choice });
   return new URL(done.location ?? `error:${done.status} ${done.html}`);
 }

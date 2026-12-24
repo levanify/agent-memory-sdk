@@ -3,7 +3,9 @@ import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/cli
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { MemoryClient, MemoryHttpError } from '../src/client/index.js';
 import { createApp } from '../src/server/http.js';
+import { approve, authorizeUrl, Browser, CALLBACK, pkce, register, token as exchange } from './oauth/helpers.js';
 import { fact, openTest, scripted } from './helpers.js';
+import type { Hono } from 'hono';
 
 const origin = 'http://localhost:7490';
 let t: Awaited<ReturnType<typeof openTest>>;
@@ -39,6 +41,46 @@ describe('REST', () => {
     await expect(agent.brief()).rejects.toMatchObject({ status: 401 });
   });
 
+  it('answers every call of the client library in the shape it promises', async () => {
+    const p = await t.person();
+    const owner = sdk(p.ownerKey);
+    expect(await owner.me()).toEqual({ name: 'Ada', role: 'owner', channel: 'owner', clientId: expect.any(String) });
+    const { client, token } = await owner.createClient({ name: 'Codex', platform: 'codex' });
+    const agent = sdk(token);
+    expect(await agent.me()).toMatchObject({ role: 'agent', channel: 'hook', clientId: client.id });
+    expect((await owner.updateClient(client.id, { name: 'Codex\nat work', readSpaces: ['personal', 'work'] }))).toMatchObject({ name: 'Codex at work', readSpaces: ['personal', 'work'] });
+    expect(await owner.clients()).toMatchObject([{ id: client.id }]);
+
+    await agent.ingest([1, 2, 3].map((n) => ({ session: 's', turn: String(n), user: `question ${n}`, assistant: 'ok' })));
+    expect(await agent.sessions({ limit: 5 })).toMatchObject({ total: 1, sessions: [{ platform: 'codex', session: 's', turns: 3, title: 'question 1' }] });
+    const [first, second] = await agent.sessionEvents('codex', 's', { limit: 2 });
+    expect(await agent.get(second!.id)).toMatchObject({ type: 'event', event: { user: 'question 2' }, before: [{ id: first!.id }], after: [{ user: 'question 3' }] });
+
+    const saved = await agent.remember({ text: 'Uses pnpm', kind: 'preference' });
+    expect(await agent.get(saved.id)).toMatchObject({ type: 'fact', fact: { text: 'Uses pnpm' }, sources: [] });
+    expect(await agent.listFacts({ kind: 'preference', limit: 1 })).toMatchObject({ total: 1, facts: [{ id: saved.id }] });
+    expect(await agent.archive(saved.id)).toMatchObject({ status: 'archived' });
+    expect(await owner.updateFact(saved.id, { status: 'active', project: null })).toMatchObject({ id: saved.id, status: 'active', trust: 'confirmed' });
+
+    expect(await owner.import({ platform: 'chatgpt', events: [{ session: 'i', turn: '1', user: 'from elsewhere' }], facts: [{ text: 'Lives in Lisbon' }] })).toEqual({ stored: 1, duplicates: 0, erased: 0, facts: 1 });
+    expect(await owner.eraseEvent(first!.id)).toEqual({ events: 1, facts: 0, requeued: 0, readBy: [client.id] });
+    expect(await owner.eraseFact(saved.id, { sources: true })).toMatchObject({ facts: 1, readBy: [client.id] });
+    expect(await owner.revokeClient(client.id)).toMatchObject({ revokedAt: expect.any(String) });
+  });
+
+  it('makes one person wait in line, and nobody else', async () => {
+    const [busy, other] = [await t.person(), await t.person()];
+    const ask = () => send('/v1/facts', { headers: { authorization: `Bearer ${busy.ownerKey}` } }).then((r) => r.status);
+    const answers = Promise.all(Array.from({ length: 100 }, ask));
+    expect((await sdk(other.ownerKey).listFacts()).total).toBe(0);
+    const by = (status: number) => (list: number[]) => list.filter((s) => s === status).length;
+    // Four at once and sixty in line. How many more get in depends on how fast the first are done.
+    expect(by(200)(await answers)).toBeGreaterThanOrEqual(64);
+    expect(by(429)(await answers)).toBeGreaterThan(0);
+    expect(by(200)(await answers) + by(429)(await answers)).toBe(100);
+    expect(await ask()).toBe(200);
+  });
+
   it('keeps owner actions from agents', async () => {
     const p = await t.person();
     const agent = sdk((await p.connect('codex')).token);
@@ -55,6 +97,7 @@ describe('REST', () => {
     expect((await send('/v1/brief', { headers: { authorization: 'Bearer nope' } })).status).toBe(401);
     const bad = await send('/v1/events', { method: 'POST', headers: auth, body: '{' });
     expect([bad.status, await bad.json()]).toMatchObject([400, { error: { code: 'invalid' } }]);
+    expect((await send('/v1/login', { method: 'POST', headers: { origin }, body: '{' })).status).toBe(400);
     expect((await send('/v1/facts?limit=9999', { headers: auth })).status).toBe(400);
     expect((await send('/v1/items/f_none', { headers: auth })).status).toBe(404);
     expect((await send('/v1/nothing', { headers: auth })).status).toBe(404);
@@ -134,5 +177,35 @@ describe('MCP', () => {
     await (await connect(good.accessToken)).close();
     await expect(connect(other.accessToken)).rejects.toThrow();
     expect((await send('/v1/brief', { headers: { authorization: `Bearer ${good.accessToken}` } })).status).toBe(401);
+    const { token: session } = await t.service.accounts.ownerSession(p.userId, 'dashboard');
+    await expect(connect(session)).rejects.toThrow();
+  });
+
+  it('is reached by a chat app that signs in, until its refresh token turns up twice', async () => {
+    const p = await t.person();
+    const web = app as unknown as Hono;
+    const { body: client } = await register(web);
+    const { verifier, challenge } = pkce();
+    const browser = new Browser(web, origin);
+    const back = await approve(browser, authorizeUrl(client.client_id, challenge, { resource: `${origin}/mcp` }), { write: 'personal' }, p.ownerKey);
+    const first = await exchange(web, { grant_type: 'authorization_code', client_id: client.client_id, code: back.searchParams.get('code')!, code_verifier: verifier, redirect_uri: CALLBACK });
+    expect(first.status).toBe(200);
+    await (await connect(first.body.access_token)).close();
+    const refresh = (token: string) => exchange(web, { grant_type: 'refresh_token', client_id: client.client_id, refresh_token: token });
+    const second = await refresh(first.body.refresh_token);
+    await (await connect(second.body.access_token)).close();
+    // Someone else has a copy. Both lose access, and the person signs in again.
+    expect((await refresh(first.body.refresh_token)).status).toBe(400);
+    await expect(connect(second.body.access_token)).rejects.toThrow();
+    expect((await refresh(second.body.refresh_token)).status).toBe(400);
+  });
+
+  it('and the dashboard are closed to whoever has an owner key that was replaced', async () => {
+    const p = await t.person();
+    const { token: session } = await t.service.accounts.ownerSession(p.userId, 'dashboard');
+    const fresh = await t.service.accounts.replaceOwnerKey(p.userId);
+    await expect(sdk(p.ownerKey).me()).rejects.toMatchObject({ status: 401 });
+    expect((await send('/v1/me', { headers: { cookie: `agent_memory=${session}` } })).status).toBe(401);
+    expect((await sdk(fresh).me()).role).toBe('owner');
   });
 });
