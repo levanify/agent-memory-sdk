@@ -1,6 +1,6 @@
 {
   "name": "agent-memory",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "One memory you own, shared by every AI agent you use. Recalls what matters and saves each turn to your own agent-memory server.",
   "author": {
     "name": "agent-memory-sdk contributors"

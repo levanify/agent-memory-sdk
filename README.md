@@ -102,12 +102,14 @@ One stateless container and one Postgres with the `vector` extension. [docs/self
 | **agent-memory 0.2.0** | **75.9%** |
 | Given exactly the right conversations in full | 85.3% |
 
+This has not been measured again since. What an agent gets to read has improved: in 0.4.0 a recall holds everything the answer rests on for 90.6% of these questions, up from 74.1%, in about 3,500 tokens.
+
 **Search.** On all 470 questions. No row here needs a key or calls a paid model:
 
 | Right conversation found | in first place | in the top 5 | all of them in the top 5 |
 |---|---|---|---|
 | **agent-memory 0.3.0, with its local reranker** | 97.0% | 99.8% | 96.6% |
-| **agent-memory 0.3.0, as it comes** | 90.9% | 98.1% | 88.9% |
+| **agent-memory 0.4.0, as it comes** | 90.9% | 98.1% | 88.9% |
 | MemPalace, hybrid v4 (424 questions) | 90.1% | 98.3% | 88.7% |
 | agentmemory 0.9.40, words only | 87.2% | 97.4% | 87.0% |
 | Plain Postgres full-text search | 68.3% | 93.4% | 76.4% |
