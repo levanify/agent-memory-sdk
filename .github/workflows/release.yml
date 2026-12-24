@@ -1,4 +1,5 @@
 # A tag such as v0.1.0 becomes a release with the built package, which is what the README installs.
+# Write what changed for users in the message of the tag: git tag -a v0.1.0. Its first line is left out.
 name: release
 on:
   push: { tags: ['v*'] }
@@ -15,5 +16,9 @@ jobs:
       - run: test "v$(node -p 'require("./package.json").version')" = "$GITHUB_REF_NAME"
       - run: pnpm run check
       - run: npm pack && mv agent-memory-sdk-*.tgz agent-memory-sdk.tgz
-      - run: gh release create "$GITHUB_REF_NAME" agent-memory-sdk.tgz --title "$GITHUB_REF_NAME" --generate-notes
+      # The checkout has only the commit, not the message of the tag.
+      - run: |
+          git fetch --force origin "refs/tags/$GITHUB_REF_NAME:refs/tags/$GITHUB_REF_NAME"
+          git tag -l --format='%(contents:body)' "$GITHUB_REF_NAME" > notes.md
+          gh release create "$GITHUB_REF_NAME" agent-memory-sdk.tgz --title "$GITHUB_REF_NAME" --notes-file notes.md
         env: { GH_TOKEN: '${{ github.token }}' }
