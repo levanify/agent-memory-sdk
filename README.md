@@ -56,7 +56,7 @@ For facts, `anthropic/claude-haiku-5-5` and `openai/<model>` work too, with an A
 |---|---|---|
 | Claude Code, Codex, Antigravity, Gemini CLI, GitHub Copilot CLI, Muse Code | hooks and MCP | Every turn is saved. The brief and clear matches are added on their own. |
 | Cursor (Grok Build desktop) | hooks and MCP | Every turn is saved. The brief is added on its own; later recall is up to the model. |
-| ChatGPT, Claude apps, Claude Duet, Grok, Grok Bot, Gemini app, Manus, Muse | MCP | The model decides when to recall and what to save. Needs a server with a public https address. |
+| ChatGPT, Claude apps, Claude Duet, Grok, Grok Bot, Gemini app, Manus, Muse | MCP | The model decides when to recall and what to save. Needs a server with a public https address and Agent Access. |
 | Your own agent | [client library](docs/integrate.md) or HTTP | Whatever you build. |
 
 `agent-memory connect <platform>` does the work or prints the steps. No chat app lets an outside service record its conversations, so memory there is partial by nature. You can import ChatGPT and Claude exports.
@@ -89,7 +89,7 @@ These are estimates at December 2026 prices, with the arithmetic in the [researc
 docker compose up -d
 ```
 
-One stateless container and one Postgres with the `vector` extension. [docs/self-hosting.md](docs/self-hosting.md) covers AWS, Azure, Google Cloud, company sign-in and backups. There is no separate paid edition with other code.
+One stateless container and one Postgres with the `vector` extension, once `.env` says who may use it. [docs/self-hosting.md](docs/self-hosting.md) covers that, AWS, Azure, Google Cloud and backups. For one person, a key is enough. For several, or for chat apps, people sign in through Agent Access, which also decides what each agent may do. Everyone has a memory of their own, and one more in each organization they belong to; nobody else sees either. There is no separate paid edition with other code.
 
 ## What is proven and what is not
 
@@ -122,7 +122,7 @@ The best result we have found published is 100% and 96.0% in the last two column
 
 ## Should you use this?
 
-Look at the alternatives first. [Hindsight](https://github.com/hindsightai/hindsight), [Mem0](https://github.com/mem0ai/mem0), [Honcho](https://github.com/plastic-labs/honcho) and [ai-memory](https://github.com/akitaonrails/ai-memory) are older, larger and good. This project is for you if you want this combination: one memory per person across tools, your raw conversations kept for good, sign-in for cloud apps built in, erasing that reaches derived facts, a permissive licence, and little enough code to read. Our [comparison](reports/Portable%20agent%20memory%20system.md) says plainly that this gap is narrow.
+Look at the alternatives first. [Hindsight](https://github.com/hindsightai/hindsight), [Mem0](https://github.com/mem0ai/mem0), [Honcho](https://github.com/plastic-labs/honcho) and [ai-memory](https://github.com/akitaonrails/ai-memory) are older, larger and good. This project is for you if you want this combination: one memory per person across tools, your raw conversations kept for good, erasing that reaches derived facts, a permissive licence, and little enough code to read. Our [comparison](reports/Portable%20agent%20memory%20system.md) says plainly that this gap is narrow.
 
 ## Development
 

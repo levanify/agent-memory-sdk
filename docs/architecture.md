@@ -4,8 +4,8 @@ One Node process and one Postgres. On a laptop the Postgres is embedded ([PGlite
 
 ```
 src/types.ts      the contract every part shares
-src/core/         storing, searching, distilling, accounts. No HTTP.
-src/server/       HTTP, MCP and OAuth. No rules about memory.
+src/core/         storing, searching, distilling. No HTTP.
+src/server/       HTTP and MCP, and who is calling. No rules about memory.
 src/adapters/     what is installed into each agent, and the hook it runs
 src/client/       library for your own agent
 src/importers/    readers for old histories
@@ -23,11 +23,22 @@ engine.ts      one connection's view of one person's memory. Every rule about ac
   search.ts      ranking; candidates.ts finds what is ranked, when.ts reads dates, meaning.ts compares meaning
   transfer.ts    export and restore
 distill.ts     turns into facts, in the background
-service.ts     wires the above together; accounts.ts knows people, connections and tokens
+service.ts     wires the above together
+whose.ts       whose memory it is, and the one rule for who gets to it; connections.ts keeps what an agent may see there
 schema.ts      migrations; db.ts runs them, on a server or embedded
 ```
 
 Input is checked once, against a schema in `types.ts` that the server, the client library and the engine share.
+
+## People and agents
+
+Agent Access, or on your own computer a single owner key, says who is calling: which person, which agent, for which organization, and whether it may read or change. The client `@agent-access/client` is asked on every request. This server knows no email address, password or session, and stores of all this only ids, and the name an agent had when it first came.
+
+A person has one memory of their own and one in each organization they belong to. Each is a row in `users`, found by the pair of person and organization, and everything below is about one of them. An agent that was allowed for an organization reaches that memory only, and one that was allowed for "only me" the person's own. In the dashboard the person chooses.
+
+An agent's row in `clients` holds what the person decided about it here: its spaces, its name, whether it is muted. It is found by the agent's id in Agent Access. Taking access away happens there; the row stays, because what the agent wrote still says where it came from.
+
+How an agent identified itself decides its channel. Somebody made a key by hand and put it on a computer, where a hook reports whole turns with it. An app that signed in is a chat app, and can only save what it chose to.
 
 ## Two kinds of record
 
@@ -67,6 +78,8 @@ Optional. A user's pending turns are due when there are about 20,000 tokens, or 
 - If the model refuses a batch, it is halved until the one bad turn is alone. That turn is given up, and stays searchable, only if the model handled others in the same run. A model that is signed out or misconfigured gives up nothing.
 - Facts and "this was read" are saved in one transaction. If the user erased something meanwhile, the answer is dropped.
 - Failures wait longer each time, up to a day.
+- Before each batch the worker asks whether the person still belongs where the memory is. If not, it stays as it is.
+- Where Agent Access counts credits, the most a call can cost is held before it and what it used is taken after it, from the person in that organization. What is only the person's own belongs to no organization, and only the monthly limit holds there.
 
 ## Trust
 

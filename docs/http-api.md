@@ -1,10 +1,16 @@
 # HTTP API
 
-JSON in, JSON out. Types are in [`src/types.ts`](../src/types.ts). Send `Authorization: Bearer <token>`.
+JSON in, JSON out. Types are in [`src/types.ts`](../src/types.ts). Send `Authorization: Bearer <key>`.
 Errors are `{ "error": { "code": "invalid|unauthorized|forbidden|not_found|conflict|internal", "message": "..." } }`.
 
-**Agent** tokens belong to one platform connection: they write to one space and read the spaces they were granted.
-**Owner** tokens belong to the user in person (dashboard, CLI). Only an owner can erase, export, import or manage connections.
+An **agent** has a key or token from Agent Access, or on a server that one person has to themselves the one key for agents. It
+writes to one space and reads the spaces it was granted, in the memory of where it was allowed: an organization, or the
+person alone. It needs the scope `read` for what reads and `write` for what changes something.
+With the one key for agents, `Agent-Memory-Platform: codex` says which agent it is.
+
+The **owner** is the person themselves, signed in with the cookie of the dashboard. Only they can erase, export, import or
+manage connections. Every route takes `organization=<id>` from them, for the memory they have there; without it, it is the
+one that is only theirs. An organization they are not in is `not_found`. Agents cannot choose, and the parameter does nothing.
 
 | Method and path | Who | Body or query | Returns |
 |---|---|---|---|
@@ -23,9 +29,9 @@ Errors are `{ "error": { "code": "invalid|unauthorized|forbidden|not_found|confl
 | `DELETE /v1/sessions` | owner | `platform`, `session` | `ErasureReceipt` |
 | `DELETE /v1/events/:id` | owner | | `ErasureReceipt` |
 | `GET /v1/clients` | owner | | `{ clients: Client[] }` |
-| `POST /v1/clients` | owner | `ClientInput` | `{ client, token }`. The token is shown once |
 | `PATCH /v1/clients/:id` | owner | `{ name?, writeSpace?, readSpaces?, muted?: boolean }` | `{ client }` |
-| `DELETE /v1/clients/:id` | owner | | `{ client }`, revoked; what it wrote stays |
+| `GET /v1/me` | both | | `Me`: who is calling, where, and what they may do |
+| `GET /v1/connecting` | owner | | `{ address, page, key }`: the MCP address, and the page where a key is made or access is taken away. On a server that one person has to themselves there is no page, and `key` is the one for agents |
 | `GET /v1/stats` | owner | | `Stats` |
 | `POST /v1/consolidate` | owner | | `{ events, facts }`: distil pending turns now |
 | `GET /v1/export` | owner | `format=jsonl\|markdown` | a file. Its JSON lines, except the first, can be sent back as `records` to `/v1/import`, in order, up to 500 at a time. They are put back as they were, trust included |
@@ -36,17 +42,19 @@ surviving turns will be distilled again, and which connections (by id) may alrea
 
 `/v1/recall` returns up to `budget` tokens (4,000). An item's `around` holds what else the user said in that conversation. In `auto` mode there is none.
 
-Connections made for MCP (`channel: 'mcp'`) can save facts but not send events. A user's requests run four at a time; when
-more than sixty wait, the server answers 429, and a body over 8 MB gets 413.
+Only the holder of a key can send events. An app that signed in can save facts. A user's requests run four at a time; when
+more than sixty wait, the server answers 429, and a body over 8 MB gets 413. While Agent Access cannot be reached, the
+answer is 502.
 
-## Dashboard sign-in
+## Signing in
 
-`POST /v1/login` with `{ key }` sets an HttpOnly, SameSite=Strict cookie that acts as an owner token. `POST /v1/logout` clears it.
-`GET /v1/me` returns `{ name, role, channel, clientId }`, with any kind of token. Requests that use the cookie and change something must come from the same origin.
+`/access/*` belongs to `@agent-access/client`: `GET /access/signin?return=<path>` signs a person in and brings them back, and
+`POST /access/signout` ends it. Requests that use the cookie and change something must come from the same origin.
+On a server with an owner key, `signIn({ url, ownerKey })` from the client library does it without a browser.
 
-## MCP and OAuth
+## MCP
 
-`POST /mcp` is a streamable HTTP MCP server with the tools `recall`, `remember` and `forget`. It accepts a connection's token,
-or an OAuth 2.1 access token. A client without one gets a 401 that points to `/.well-known/oauth-protected-resource`, and from
-there it can register itself, send the user to sign in and choose spaces, and refresh its token. Access tokens work only here,
-not under `/v1`.
+`POST /mcp` is a streamable HTTP MCP server with the tools `recall`, `remember` and `forget`. An agent that may only read is
+offered `recall` alone. It accepts the same keys, and the tokens of apps that sign in. A client without one gets a 401 that
+points to `/.well-known/oauth-protected-resource/mcp`, and from there to Agent Access, where it registers itself and the
+person allows it.
