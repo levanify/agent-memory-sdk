@@ -310,7 +310,7 @@ function emptyList(filter, clear) {
 
 /** Nothing remembered yet: either no agent is connected, or none has said anything worth keeping. */
 function firstRun(clients, stats) {
-  const connected = clients.filter((c) => c.role === 'agent' && !c.revokedAt);
+  const connected = clients;
   if (connected.length === 0) {
     return h('div', { class: 'first-run' },
       pageHead('Nothing remembered yet', h('p', { class: 'lede' }, 'Connect an agent. What you tell it, every other agent you connect can know too.')),

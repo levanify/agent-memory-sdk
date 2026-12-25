@@ -10,9 +10,12 @@ export class ApiError extends Error {
 /** app.js sets this to show the sign-in page when a session has ended. */
 export const session = { onSignedOut: () => {} };
 
+/** Whose memory everything here is about: an organization's id, or null for what is only the person's. */
+export const chosen = { organization: null };
+
 async function call(method, path, { query, body, quiet401 } = {}) {
   const params = new URLSearchParams(
-    Object.entries(query ?? {}).filter(([, v]) => v !== undefined && v !== null && v !== '').map(([k, v]) => [k, String(v)]),
+    Object.entries({ ...query, organization: chosen.organization }).filter(([, v]) => v !== undefined && v !== null && v !== '').map(([k, v]) => [k, String(v)]),
   ).toString();
   let response;
   try {
@@ -36,8 +39,11 @@ const id = encodeURIComponent;
 
 export const api = {
   me: () => call('GET', '/me', { quiet401: true }),
-  login: (key) => call('POST', '/login', { body: { key }, quiet401: true }),
-  logout: () => call('POST', '/logout'),
+  async signOut() {
+    const { ok } = await fetch('/access/signout', { method: 'POST' }).catch(() => ({ ok: false }));
+    if (!ok) throw new ApiError('offline', 'You are still signed in, because the server could not be reached. Try again.');
+  },
+  connecting: () => call('GET', '/connecting'),
 
   facts: (query) => call('GET', '/facts', { query }),
   item: (itemId) => call('GET', `/items/${id(itemId)}`),
@@ -61,13 +67,12 @@ export const api = {
   brief: (query) => call('GET', '/brief', { query }),
 
   clients: () => call('GET', '/clients'),
-  addClient: (body) => call('POST', '/clients', { body }),
   updateClient: (clientId, body) => call('PATCH', `/clients/${id(clientId)}`, { body }),
-  revokeClient: (clientId) => call('DELETE', `/clients/${id(clientId)}`),
 
   stats: () => call('GET', '/stats'),
   consolidate: () => call('POST', '/consolidate'),
-  exportUrl: (format) => `/v1/export?format=${format}`,
+  exportUrl: (format) => `/v1/export?${new URLSearchParams({ format, ...(chosen.organization && { organization: chosen.organization }) })}`,
+  putBack: (records) => call('POST', '/import', { body: { platform: 'agent-memory', records } }),
 };
 
 /** All facts of one filter, up to `count`, a page at a time. */

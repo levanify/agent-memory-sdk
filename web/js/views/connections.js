@@ -1,6 +1,6 @@
 import { api } from '../api.js';
 import { h, fill } from '../dom.js';
-import { PLATFORMS, describeSpaces, formatAgo, formatWhen, platformName, platformSlot, plural, reachableFromInternet, spacesOf, toSpaceName } from '../logic.js';
+import { PLATFORMS, describeSpaces, formatAgo, formatWhen, platformSlot, plural, reachableFromInternet, spacesOf, toSpaceName } from '../logic.js';
 import { busy, copyable, dialogActions, field, openDialog, pageHead, platformTag, radio, toast } from '../ui.js';
 
 export function connections(page, route) {
@@ -8,21 +8,14 @@ export function connections(page, route) {
 }
 
 async function list(page) {
-  const { clients } = await api.clients();
-  const agents = clients.filter((c) => c.role === 'agent');
-  const live = agents.filter((c) => !c.revokedAt);
-  const gone = agents.filter((c) => c.revokedAt);
+  const [{ clients }, { page: access }] = await Promise.all([api.clients(), api.connecting()]);
   const reload = () => list(page);
   fill(page,
-    pageHead(live.length ? plural(live.length, 'connection') : 'No agents connected',
-      h('p', { class: 'lede' }, live.length ? 'Each one saves to one space and reads only the spaces you allow.' : 'Connect one and it starts sharing what it learns with the rest.'),
+    pageHead(clients.length ? plural(clients.length, 'connection') : 'No agents connected',
+      h('p', { class: 'lede' }, clients.length ? 'Each one saves to one space and reads only the spaces you allow.' : 'Connect one and it starts sharing what it learns with the rest.'),
       h('a', { class: 'button primary', href: '#/connections/new' }, 'Connect an agent')),
-    live.length > 0 && h('ul', { class: 'clients' }, live.map((c) => clientRow(c, spacesOf(clients), reload))),
-    gone.length > 0 && h('details', { class: 'gone' },
-      h('summary', null, `${gone.length} disconnected`),
-      h('p', { class: 'quiet' }, 'Their keys no longer work. What they saved is still here.'),
-      h('ul', { class: 'clients' }, gone.map((c) => h('li', null, h('div', { class: 'client-main' },
-        h('h2', null, c.name), h('p', { class: 'meta' }, platformTag(c.platform), h('span', null, `Disconnected ${formatWhen(c.revokedAt)}`))))))));
+    clients.length > 0 && h('ul', { class: 'clients' }, clients.map((c) => clientRow(c, spacesOf(clients), reload))),
+    clients.length > 0 && access && h('p', { class: 'elsewhere' }, 'To take an agent\u2019s access away, open ', h('a', { href: access }, 'your agents in Agent Access'), '. What it saved stays here until you erase it.'));
 }
 
 function clientRow(client, spaces, reload) {
@@ -41,8 +34,7 @@ function clientRow(client, spaces, reload) {
       client.mutedAt && h('p', { class: 'muted-note' }, `Muted ${formatWhen(client.mutedAt)}. What it saved is kept, but left out of every answer and hidden here.`)),
     h('div', { class: 'actions' },
       act('Edit', () => edit(client, spaces, reload)),
-      act(client.mutedAt ? 'Unmute' : 'Mute', setMuted),
-      act('Disconnect', () => disconnect(client, reload))));
+      act(client.mutedAt ? 'Unmute' : 'Mute', setMuted)));
 }
 
 function edit(client, spaces, reload) {
@@ -59,22 +51,6 @@ function edit(client, spaces, reload) {
         await reload();
       },
     }, field('Name', name), picker.node, dialogActions(save, h('button', { type: 'button', class: 'button', onclick: close }, 'Cancel')));
-  });
-}
-
-function disconnect(client, reload) {
-  return openDialog(`Disconnect ${client.name}?`, (_show, close) => {
-    const go = h('button', { type: 'button', class: 'button danger', onclick: async () => {
-      if (!await busy(go, () => api.revokeClient(client.id))) return;
-      close();
-      toast(`${client.name} disconnected.`);
-      await reload();
-    } }, 'Disconnect');
-    return [
-      h('p', null, 'Its key stops working now, for good. To use it again you would connect it as new.'),
-      h('p', null, client.mutedAt ? 'What it saved stays muted.' : 'What it saved stays, and other agents keep using it. If you no longer trust what it saved, mute it first.'),
-      dialogActions(go, h('button', { type: 'button', class: 'button', onclick: close }, 'Cancel')),
-    ];
   });
 }
 
@@ -115,81 +91,62 @@ function spacePicker(known, { writeSpace, readSpaces }) {
 
 const OTHER = 'other';
 
-/** An agent on your computer needs a key made here. A chat app signs in by itself, and you choose its spaces then. */
 async function add(page, preselected) {
-  const { clients } = await api.clients();
+  const [me, how] = await Promise.all([api.me(), api.connecting()]);
   const setup = h('div', { class: 'setup' });
   const pick = (id) => {
-    const platform = PLATFORMS.find((p) => p.id === id);
-    fill(setup, platform?.channel === 'hook' ? keyForm(page, clients, platform) : signInSteps(page, clients, platform));
+    const platform = PLATFORMS.find((p) => p.id === id) ?? { id: 'app', name: 'the app', channel: 'mcp' };
+    const steps = platform.channel === 'hook' ? onComputer : how.key ? withKey : signingIn;
+    fill(setup, h('ol', { class: 'steps' }, steps(platform, how, me), tryIt(platform)));
   };
   const first = PLATFORMS.find((p) => p.id === preselected) ?? PLATFORMS[0];
   const choice = (id, label, hint) => radio('platform', id, h('span', { class: `platform p${platformSlot(id)}` }, label), hint, id === first.id, () => pick(id));
   pick(first.id);
   fill(page,
     h('a', { class: 'back', href: '#/connections' }, 'Back to connections'),
-    pageHead('Connect an agent'),
+    pageHead('Connect an agent', h('p', { class: 'lede' }, 'It starts in the space \u201cpersonal\u201d. Once it has connected, you can choose its spaces here.')),
     h('fieldset', { class: 'platforms' }, h('legend', { class: 'sr' }, 'Agent'),
       PLATFORMS.map((p) => choice(p.id, p.name, p.channel === 'hook' ? 'On your computer' : 'Chat app')),
       choice(OTHER, 'Something else', 'Any app that supports MCP')),
     setup);
 }
 
-function keyForm(page, clients, platform) {
-  const known = spacesOf(clients);
-  const space = known[0] ?? 'personal';
-  const name = h('input', { name: 'name', required: true, maxlength: '80', autocomplete: 'off', value: platform?.name ?? '' });
-  const picker = spacePicker(known, { writeSpace: space, readSpaces: [space] });
-  const submit = h('button', { type: 'submit', class: 'button primary' }, 'Create key');
-  return h('form', {
-    class: 'connect',
-    onsubmit: async (e) => {
-      e.preventDefault();
-      const id = platform?.id ?? (name.value.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'app');
-      const made = await busy(submit, () => api.addClient({ name: name.value.trim(), platform: id, channel: platform?.channel ?? 'mcp', ...picker.value() }));
-      if (made) created(page, made);
-    },
-  },
-  field('Name', name, platform ? 'Change it if you use the same agent in two places' : 'What you call this app'),
-  picker.node,
-  h('div', { class: 'actions' }, submit));
-}
-
 const step = (title, ...body) => h('li', null, h('h2', null, title), body);
 /** Hooks report whole conversations. An MCP app only saves what it is asked to remember. */
-const tryIt = (app, channel) => step('Try it', channel === 'hook'
-  ? h('p', null, `Have a short conversation with ${app}, then look for it in your `, h('a', { href: '#/timeline' }, 'timeline'), '.')
-  : h('p', null, `Ask ${app} to remember something, then look for it in `, h('a', { href: '#/memory' }, 'Memory'), '. Only what it is asked to remember is saved, not whole conversations.'));
-const mcpAddress = (app) => [
-  copyable('Server address', `${location.origin}/mcp`),
-  !reachableFromInternet(location.origin) && h('p', { class: 'notice' }, `${app} usually runs on the internet, where ${location.origin} does not exist. Put this server behind a public https address first, then open this page from there.`),
+const tryIt = ({ name, channel }) => step('Try it', channel === 'hook'
+  ? h('p', null, `Have a short conversation with ${name}, then look for it in your `, h('a', { href: '#/timeline' }, 'timeline'), '.')
+  : h('p', null, `Ask ${name} to remember something, then look for it in `, h('a', { href: '#/memory' }, 'Memory'), '. Only what it is asked to remember is saved, not whole conversations.'));
+const mcpAddress = (address, app) => [
+  copyable('Server address', address),
+  !reachableFromInternet(address) && h('p', { class: 'notice' }, `${app[0].toUpperCase()}${app.slice(1)} usually runs on the internet, where ${location.origin} does not exist. Put this server behind a public https address first, then open this page from there.`),
 ];
+/** The agent reaches one memory: the one of where its person allowed it. */
+const where = ({ organization, organizations }) =>
+  `Let it work for \u201c${organizations?.find((o) => o.id === organization)?.name ?? 'Only me'}\u201d, so that it uses the memory you see here.`;
 
-function signInSteps(page, clients, platform) {
-  const app = platform?.name ?? 'the app';
+function onComputer({ id, name }, { key, page }, me) {
+  const command = `agent-memory connect ${id}`;
+  if (!key) {
+    return [
+      step('Make a key', h('p', null, 'On your page of agents in Agent Access. ', where(me)), h('p', null, h('a', { class: 'button', href: page, target: '_blank', rel: 'noopener' }, 'Open Agent Access'))),
+      step(`Run this where you use ${name}`, h('p', null, 'In a terminal on that computer. It asks for the key.'), copyable('Command', `${command} --url ${location.origin}`)),
+    ];
+  }
   return [
-    h('ol', { class: 'steps' },
-      step('Copy this address', mcpAddress(platform?.name ?? 'A chat app')),
-      step(`Add it in ${app}`, h('p', null, 'Open its settings, find connectors (some apps call them MCP servers), and add a custom one with this address.')),
-      step('Sign in when it asks', h('p', null, `A page from this server opens. Use your owner key, then choose which spaces ${app} may use.`)),
-      tryIt(app, 'mcp')),
-    h('details', null, h('summary', null, 'It asks for a key or token instead'), keyForm(page, clients, platform)),
+    step(`Run this where you use ${name}`, h('p', null, 'In a terminal on the computer that runs this server.'), copyable('Command', command)),
+    step('Or on another computer', h('p', null, 'It asks for the key below. Everyone who has it can use this memory as your agent.'), copyable('Command', `${command} --url ${location.origin}`), copyable('Key', key)),
   ];
 }
 
-function created(page, { client, token }) {
-  const app = platformName(client.platform);
-  const key = step('Copy this key now', h('p', null, 'It is shown once. If you lose it, disconnect and connect again.'), copyable('Key', token));
-  fill(page, pageHead(`${client.name} is ready to connect`, h('p', { class: 'lede' }, `${describeSpaces(client)}.`)),
-    h('ol', { class: 'steps' }, client.channel === 'hook'
-      ? [key, step(`Run this where you use ${app}`,
-        h('p', null, 'In a terminal on that computer. It asks for the key above.'),
-        copyable('Command', `agent-memory connect ${client.platform} --url ${location.origin}`))]
-      : [key, step(`Add the server in ${app}`,
-        h('p', null, 'In its settings for connectors or MCP servers, add this address and give the key as the bearer token.'),
-        mcpAddress(app))],
-    tryIt(app, client.channel)),
-    h('p', null, h('a', { class: 'button', href: '#/connections' }, 'Done')));
-  scrollTo(0, 0);
-  page.querySelector('h1').focus();
-}
+const inSettings = (app) => h('p', null, `Open the settings of ${app}, find connectors (some apps call them MCP servers), and add a custom one with this address.`);
+
+const signingIn = ({ name }, { address }, me) => [
+  step(`Add this address in ${name}`, inSettings(name), mcpAddress(address, name)),
+  step('Sign in when it asks', h('p', null, 'A page of Agent Access opens, where you allow it. ', where(me))),
+];
+
+const withKey = ({ name }, { address, key }) => [
+  step(`Add this address in ${name}`, inSettings(name), mcpAddress(address, name)),
+  step('Give it this key', h('p', null, 'As the bearer token, sometimes called an API key.'), copyable('Key', key),
+    h('p', { class: 'notice' }, 'Some apps, such as ChatGPT and Claude, take no key and want you to sign in. For those, this server has to use Agent Access. The guide to self-hosting says how.')),
+];
