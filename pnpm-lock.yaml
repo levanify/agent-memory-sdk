@@ -9,8 +9,8 @@ importers:
   .:
     dependencies:
       '@agent-access/client':
-        specifier: file:vendor/agent-access-client-0.1.0-8a683f8.tgz
-        version: file:vendor/agent-access-client-0.1.0-8a683f8.tgz
+        specifier: file:vendor/agent-access-client-0.1.0-730d183.tgz
+        version: file:vendor/agent-access-client-0.1.0-730d183.tgz
       '@electric-sql/pglite':
         specifier: ^0.6.4
         version: 0.6.4
@@ -66,8 +66,8 @@ importers:
 
 packages:
 
-  '@agent-access/client@file:vendor/agent-access-client-0.1.0-8a683f8.tgz':
-    resolution: {integrity: sha512-QNt6tQQTH9WJaMabCBMZ9VeNrd7PhEdLlsiHhHK5bpF2XDVzp44p3PVsRv9atzRlPve25WVsrIUbtyHesQLi8Q==, tarball: file:vendor/agent-access-client-0.1.0-8a683f8.tgz}
+  '@agent-access/client@file:vendor/agent-access-client-0.1.0-730d183.tgz':
+    resolution: {integrity: sha512-uo5r6YgBTIf7yfzlgI3dnT9ZK0krSno9WUk57mA+C7eSh7cWTizwct1d3uLze8+kQD+qGVotxQaThAKHqTVlHA==, tarball: file:vendor/agent-access-client-0.1.0-730d183.tgz}
     version: 0.1.0
 
   '@electric-sql/pglite-pgvector@0.2.0':
@@ -1080,7 +1080,7 @@ packages:
 
 snapshots:
 
-  '@agent-access/client@file:vendor/agent-access-client-0.1.0-8a683f8.tgz': {}
+  '@agent-access/client@file:vendor/agent-access-client-0.1.0-730d183.tgz': {}
 
   '@electric-sql/pglite-pgvector@0.2.0(@electric-sql/pglite@0.6.4)':
     dependencies:
