@@ -9,6 +9,8 @@ Run `pnpm run check` before you finish: types, lint and all tests. One file: `pn
 - Let a hook print, throw or wait. `src/adapters/hook.ts` runs before every prompt of someone's agent.
 - Change a released entry of `MIGRATIONS` in `src/core/schema.ts`. Databases have run it. Add a new one at the end, and its hash to `tests/database.test.ts`.
 - Decide trust from what a text says. It comes from the channel.
+- Compare people, organizations or roles by hand. `mayOpen()` in `src/core/whose.ts` decides whose memory somebody gets, and Agent Access answers it.
+- Act for somebody in the background without asking again who they are. `DistillWorker` shows how.
 - Read `events` or `facts` for a connection without `visible()`, or show them without `Memory.shown()`. Add the new way of reading to `READS` in `tests/promises.test.ts`, which checks both.
 - Run `connect`, `start`, `import` or `evals/answers.ts` against the real home folder while testing. Set `HOME` and `AGENT_MEMORY_HOME` to a temporary one.
 

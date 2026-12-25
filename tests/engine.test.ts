@@ -355,7 +355,7 @@ describe('found in review', () => {
     const muted = await p.connect('cursor');
     await a.memory.ingest([turn(1, 'I live in Lisbon'), turn(2, 'secret plan')]);
     await muted.memory.ingest([{ ...turn(1, 'planted'), session: 'm' }]);
-    await t.service.accounts.updateClient(p.userId, muted.client.id, { muted: true });
+    await t.service.connections.update(p.userId, muted.client.id, { muted: true });
     const old = await p.owner.remember({ text: 'Likes tea', kind: 'preference' });
     await p.owner.remember({ text: 'Likes coffee', kind: 'preference', replaces: [old.id] });
     const gone = await p.owner.remember({ text: 'Has a cat' });
@@ -364,7 +364,7 @@ describe('found in review', () => {
     await p.owner.eraseEvents({ ids: [second!.id] });
     await t.service.db.admin.query(`update events set distilled_at = now() where user_id = $1`, [p.userId]);
     const dump = async (m: typeof p.owner) => { const out: Record<string, unknown>[] = []; for await (const l of m.exportLines()) for (const x of l.trim().split('\n')) out.push(JSON.parse(x)); return out.filter((r) => r.type !== 'agent-memory'); };
-    const lines = await dump(await (async () => t.service.memory((await t.service.accounts.principal(p.ownerKey))!))());
+    const lines = await dump((await p.at(null)).owner);
     expect(lines.some((l) => l.user === 'planted')).toBe(false);
 
     const q = await t.person('Same person, new server');
@@ -411,7 +411,7 @@ describe('spaces, muting and people', () => {
     const bad = await p.connect('cursor');
     const old = await bad.memory.remember({ text: 'MUTEDWORD plan' });
     await home.memory.remember({ text: 'The ibex plan', replaces: [old.id] });
-    await t.service.accounts.updateClient(p.userId, bad.client.id, { muted: true });
+    await t.service.connections.update(p.userId, bad.client.id, { muted: true });
     expect((await (await home.again()).recall({ query: 'ibex' })).text).not.toContain('MUTEDWORD');
     await expect((await bad.again()).remember({ text: 'x', replaces: [a.id] })).rejects.toThrow(/muted/);
     await expect((await bad.again()).archive(a.id)).rejects.toThrow(/muted/);
@@ -455,10 +455,10 @@ describe('spaces, muting and people', () => {
     const good = await p.connect('claude-code');
     await bad.memory.ingest([turn(1, 'the ocelot password policy')]);
     await bad.memory.remember({ text: 'Ocelot is the codename', kind: 'profile' });
-    await t.service.accounts.updateClient(p.userId, bad.client.id, { muted: true });
+    await t.service.connections.update(p.userId, bad.client.id, { muted: true });
     expect((await (await good.again()).recall({ query: 'ocelot' })).items).toHaveLength(0);
     expect((await (await good.again()).brief()).text).toBe('');
-    await t.service.accounts.updateClient(p.userId, bad.client.id, { muted: false });
+    await t.service.connections.update(p.userId, bad.client.id, { muted: false });
     expect((await (await good.again()).recall({ query: 'ocelot' })).items).toHaveLength(2);
   });
 
@@ -473,7 +473,7 @@ describe('spaces, muting and people', () => {
     }));
     expect(seen).toMatchObject({ facts: 0, matching: 0, mine: { u: 'agent_memory_app' } });
     await expect(t.service.db.asUser(b.userId, (sql) => sql.query('insert into tombstones (user_id, source_key) values ($1, $2)', [a.userId, 'k']))).rejects.toThrow(/row-level security/);
-    for (const table of ['tokens', 'users', 'clients', 'oauth_grants']) {
+    for (const table of ['users', 'clients', 'distilling']) {
       await expect(t.service.db.asUser(b.userId, (sql) => sql.query(`select * from ${table}`))).rejects.toThrow(/permission denied/);
     }
   });
@@ -531,7 +531,7 @@ describe('erasing', () => {
     const a = await p.connect('codex');
     await a.memory.ingest([turn(1, 'anything')]);
     await a.memory.remember({ text: 'anything' });
-    await t.service.accounts.deleteUser(p.userId);
+    await t.service.connections.erase(p.userId);
     for (const table of ['events', 'facts', 'fact_sources', 'audit', 'clients', 'tombstones']) {
       expect((await t.service.db.admin.query(`select 1 from ${table} where user_id = $1`, [p.userId])).rows, table).toHaveLength(0);
     }

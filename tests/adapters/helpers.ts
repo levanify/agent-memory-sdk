@@ -15,7 +15,7 @@ export function tempHome(): string {
   return dir;
 }
 
-export interface Call { method: string; path: string; auth?: string; body: any }
+export interface Call { method: string; path: string; auth?: string; platform?: string | string[]; body: any }
 export interface FakeServer {
   url: string;
   calls: Call[];
@@ -38,7 +38,7 @@ export async function fakeServer(): Promise<FakeServer> {
     for await (const chunk of req) raw += chunk;
     const path = req.url ?? '';
     const body = raw ? JSON.parse(raw) : undefined;
-    fake.calls.push({ method: req.method ?? '', path, auth: req.headers.authorization, body });
+    fake.calls.push({ method: req.method ?? '', path, auth: req.headers.authorization, platform: req.headers['agent-memory-platform'], body });
     if (fake.mode === 'hang') return;
     const send = (status: number, value: unknown) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(value)); };
     if (fake.mode === 'error') return send(503, { error: { code: 'down', message: 'down' } });

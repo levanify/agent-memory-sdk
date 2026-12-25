@@ -8,6 +8,9 @@ importers:
 
   .:
     dependencies:
+      '@agent-access/client':
+        specifier: file:vendor/agent-access-client-0.1.0-730d183.tgz
+        version: file:vendor/agent-access-client-0.1.0-730d183.tgz
       '@electric-sql/pglite':
         specifier: ^0.6.4
         version: 0.6.4
@@ -26,9 +29,6 @@ importers:
       hono:
         specifier: ^5.0.5
         version: 5.0.5
-      jose:
-        specifier: ^6.3.1
-        version: 6.3.1
       pg:
         specifier: ^8.23.1
         version: 8.23.1
@@ -65,6 +65,10 @@ importers:
         version: 5.1.2(@opentelemetry/api@1.9.1)(@types/node@26.6.12)(vite@8.4.5(@types/node@26.6.12)(esbuild@0.28.2)(tsx@4.23.16))
 
 packages:
+
+  '@agent-access/client@file:vendor/agent-access-client-0.1.0-730d183.tgz':
+    resolution: {integrity: sha512-uo5r6YgBTIf7yfzlgI3dnT9ZK0krSno9WUk57mA+C7eSh7cWTizwct1d3uLze8+kQD+qGVotxQaThAKHqTVlHA==, tarball: file:vendor/agent-access-client-0.1.0-730d183.tgz}
+    version: 0.1.0
 
   '@electric-sql/pglite-pgvector@0.2.0':
     resolution: {integrity: sha512-hxe3TALnZek72lDKIeCstM1PJ+/8Jv/rhRYwhO+P4hBJELJzBGqkbOipgZNxfGhEqu46uRHLl2dmVydl1xhLlQ==}
@@ -1075,6 +1079,8 @@ packages:
     resolution: {integrity: sha512-g8W2D2kU6a8untc053fX1uVBKzM7yqAxW/3zwk83+6RyF2+SKOuV+c0wBDhUwzV1PaGapmZH+rmcUzPf+3CGwg==}
 
 snapshots:
+
+  '@agent-access/client@file:vendor/agent-access-client-0.1.0-730d183.tgz': {}
 
   '@electric-sql/pglite-pgvector@0.2.0(@electric-sql/pglite@0.6.4)':
     dependencies:

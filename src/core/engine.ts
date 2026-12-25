@@ -1,15 +1,15 @@
 /**
- * The memory of one user, as seen by one connection. Every rule about who may read, write or erase
+ * One person's memory, their own or in one organization, as seen by one connection. Every rule about who may read, write or erase
  * what is in this file; the HTTP and MCP layers only translate. Make one per request: it remembers which
  * connections are muted.
  */
 import {
   BriefQuery, EventInput, FactChange, FactInput, MAX_FACT_CHARS, MemoryError, RecallQuery, SavedRecord, TRUST,
   type BriefResult, type ErasureReceipt, type EventRecord, type Fact, type FactsQuery, type ImportResult, type IngestResult, type Item,
-  type PageQuery, type RecallResult, type SessionsQuery, type SessionSummary,
+  type PageQuery, type RecallResult, type Scope, type SessionsQuery, type SessionSummary,
 } from '../types.js';
 import { visible, wordPrefix, type View } from './access.js';
-import type { Principal } from './accounts.js';
+import type { Principal } from './connections.js';
 import type { Db, Sql } from './db.js';
 import { SAME_WORDS, closeFacts, factKey, factVector, hashText, insertFact, newId, oneWriter, turnWasErased, wasErased } from './facts.js';
 import { embedRows } from './meaning.js';
@@ -41,12 +41,21 @@ export class Memory {
     return this.view ??= this.db.admin.query<{ id: string }>('select id::text from clients where user_id = $1 and muted_at is not null', [this.who.userId])
       .then((r) => ({ spaces: this.who.readSpaces, muted: r.rows.map((x) => x.id) }));
   }
+  private must(scope: Scope): void {
+    if (!this.who.scopes.includes(scope)) throw new MemoryError('forbidden', scope === 'read' ? 'The user did not allow this agent to read their memory.' : 'The user allowed this agent to read their memory, not to change it.');
+  }
+  /** Every way of reading starts here, and every change goes through `write`. */
+  private reading(): Promise<View> {
+    this.must('read');
+    return this.seen();
+  }
   /** What a muted connection wrote is hidden, so it must not be able to hide what others wrote. */
   private async mustBeHeard(): Promise<void> {
     if ((await this.seen()).muted.includes(this.who.clientId)) throw new MemoryError('forbidden', 'The user has muted this connection.');
   }
   private run<T>(work: (sql: Sql) => Promise<T>): Promise<T> { return this.db.asUser(this.who.userId, work); }
-  private write<T>(work: (sql: Sql) => Promise<T>): Promise<T> {
+  private async write<T>(work: (sql: Sql) => Promise<T>): Promise<T> {
+    this.must('write');
     return this.run(async (sql) => {
       await oneWriter(sql, this.who.userId);
       const done = await work(sql);
@@ -209,7 +218,7 @@ export class Memory {
    */
   async brief(input: BriefQuery = {}): Promise<BriefResult> {
     const q = BriefQuery.parse(input);
-    const view = await this.seen();
+    const view = await this.reading();
     return this.run(async (sql) => {
       const facts = (await sql.query<FactRow>(
         // The limit is per kind, so that a pile of new notes cannot push out a standing preference.
@@ -239,7 +248,7 @@ export class Memory {
 
   async recall(input: RecallQuery): Promise<RecallResult> {
     const q = RecallQuery.parse(input);
-    const view = await this.seen();
+    const view = await this.reading();
     const { items, ids } = await search({ query: q, userId: this.who.userId, view, ...this.models, run: (work) => this.run(work) });
     if (ids.length) await this.run((sql) => this.shown(sql, ids));
     return {
@@ -253,7 +262,7 @@ export class Memory {
 
   /** One record in full, with what surrounds it. */
   async open(id: string): Promise<Item> {
-    const view = await this.seen();
+    const view = await this.reading();
     return this.run(async (sql) => {
       const args = [this.who.userId, id, view.spaces, view.muted];
       if (id.startsWith('f_')) {
@@ -277,7 +286,7 @@ export class Memory {
   }
 
   async facts(filter: FactsQuery = {}): Promise<{ facts: Fact[]; total: number }> {
-    const view = await this.seen();
+    const view = await this.reading();
     return this.run(async (sql) => {
       const where = `f.user_id = $1 and ${visible('f', 2, 3)} and ${this.facing('f')} and ($4::text is null or f.status = $4) and ($5::text is null or f.kind = $5) and ($6::text is null or f.space = $6)
         and ($7::text is null or f.project = $7) and ($8::text is null or strpos(lower(f.text), lower($8)) > 0)`;
@@ -290,7 +299,7 @@ export class Memory {
   }
 
   async sessions(filter: SessionsQuery = {}): Promise<{ sessions: SessionSummary[]; total: number }> {
-    const view = await this.seen();
+    const view = await this.reading();
     return this.run(async (sql) => {
       const rows = await this.sessionRows(sql, view, { limit: filter.limit ?? 50, offset: filter.offset ?? 0, platform: filter.platform, space: filter.space });
       const total = (await sql.query<{ n: number }>(
@@ -303,7 +312,7 @@ export class Memory {
 
   /** Oldest first, a page at a time: a session can hold tens of megabytes. */
   async session(platform: string, session: string, page: PageQuery = {}): Promise<EventRecord[]> {
-    const view = await this.seen();
+    const view = await this.reading();
     return this.run(async (sql) => {
       const { rows } = await sql.query<EventRow>(
         `select ${EVENT_COLUMNS} from events e where e.user_id = $1 and e.platform = $4 and e.session = $5 and ${visible('e', 2, 3)} order by e.at, e.id limit $6 offset $7`,

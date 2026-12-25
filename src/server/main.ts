@@ -1,10 +1,13 @@
 /** Runs the server until it is told to stop. Settings come from the environment; see docs/self-hosting.md. */
 import { serve } from '@hono/node-server';
+import { type People, readPeople } from '@agent-access/client';
 import { fileURLToPath } from 'node:url';
 import { crossEncoder } from '../core/cross-encoder.js';
+import { DEFAULT_PRICE } from '../core/distill.js';
 import { DEFAULT_MONTHLY_TOKENS, Service } from '../core/service.js';
-import type { OidcConfig } from './oauth/types.js';
+import { SCOPES } from './callers.js';
 import { createApp } from './http.js';
+import { WHO_DECIDES } from './who-decides.js';
 
 export interface ServerSettings {
   database: string;
@@ -16,44 +19,41 @@ export interface ServerSettings {
   /** Where the reranker is kept; unset when it is off. */
   rerankFolder?: string;
   monthlyTokenLimit: number | null;
-  oidc?: OidcConfig;
-  openRegistration: boolean;
-  addressHeader?: string;
+  /** Credits for a million model tokens. */
+  price: { input: number; output: number };
+  people: People;
 }
 
 export const DEFAULT_PORT = 7490;
 
-export function settingsFromEnv(env: NodeJS.ProcessEnv, defaults: { database: string; models: string }): ServerSettings {
+const LOOPBACK = new Set(['127.0.0.1', '::1', 'localhost']);
+const isLoopback = (host: string): boolean => LOOPBACK.has(host.replace(/^\[|\]$/g, ''));
+
+/** `ownerKey` gives the key of whoever runs this on their own computer, where nobody else is to be told apart. */
+export function settingsFromEnv(env: NodeJS.ProcessEnv, defaults: { database: string; models: string; ownerKey: () => string }): ServerSettings {
   const port = number(env, 'PORT') ?? DEFAULT_PORT;
-  const oidc = env.AGENT_MEMORY_OIDC_ISSUER ? {
-    issuer: env.AGENT_MEMORY_OIDC_ISSUER,
-    clientId: required(env, 'AGENT_MEMORY_OIDC_CLIENT_ID'),
-    clientSecret: required(env, 'AGENT_MEMORY_OIDC_CLIENT_SECRET'),
-    allowedDomains: env.AGENT_MEMORY_OIDC_DOMAINS?.split(',').map((d) => d.trim().toLowerCase()).filter(Boolean),
-    trustEmail: env.AGENT_MEMORY_OIDC_TRUST_EMAIL === '1',
-    label: env.AGENT_MEMORY_OIDC_LABEL,
-  } : undefined;
+  const host = env.HOST || '127.0.0.1';
+  const origin = new URL(env.AGENT_MEMORY_ORIGIN || `http://127.0.0.1:${port}`);
+  const alone = isLoopback(host) && isLoopback(origin.hostname);
+  if (origin.protocol !== 'https:' && !isLoopback(origin.hostname)) throw new Error(`AGENT_MEMORY_ORIGIN must start with https://, not "${origin.origin}". Keys and conversations would cross the network in the open.`);
+  const whoDecides = WHO_DECIDES.some((name) => env[name]);
+  if (!whoDecides && !alone) throw new Error('Say who may use this server: set AGENT_ACCESS_URL, AGENT_ACCESS_ID and AGENT_ACCESS_SECRET for several people, or OWNER_KEY for yourself alone. See docs/self-hosting.md.');
   const limit = env.AGENT_MEMORY_MONTHLY_TOKENS;
-  const openRegistration = env.AGENT_MEMORY_OPEN_REGISTRATION === '1';
-  // With a public provider such as Google this would let the whole world in, so it has to be said twice.
-  if (openRegistration && !oidc?.allowedDomains?.length && env.AGENT_MEMORY_OIDC_ANYONE !== '1') {
-    throw new Error('AGENT_MEMORY_OPEN_REGISTRATION=1 needs AGENT_MEMORY_OIDC_DOMAINS, or AGENT_MEMORY_OIDC_ANYONE=1 to let in everyone the provider knows.');
-  }
   return {
     database: env.AGENT_MEMORY_DATABASE_URL || defaults.database,
-    port, host: env.HOST || '127.0.0.1',
-    origin: new URL(env.AGENT_MEMORY_ORIGIN || `http://127.0.0.1:${port}`).origin,
+    port, host, origin: origin.origin,
     llm: env.AGENT_MEMORY_LLM || undefined, embed: env.AGENT_MEMORY_EMBED || undefined,
     rerankFolder: onOrOff(env, 'AGENT_MEMORY_RERANK') ? env.AGENT_MEMORY_MODELS || defaults.models : undefined,
     monthlyTokenLimit: limit === 'none' ? null : number(env, 'AGENT_MEMORY_MONTHLY_TOKENS') ?? DEFAULT_MONTHLY_TOKENS,
-    oidc, openRegistration, addressHeader: env.AGENT_MEMORY_ADDRESS_HEADER || undefined,
+    price: price(env.AGENT_MEMORY_CREDITS),
+    people: readPeople(whoDecides ? env : { OWNER_KEY: defaults.ownerKey() }, { project: 'memory', origin: origin.origin, resource: `${origin.origin}/mcp`, scopes: SCOPES }),
   };
 }
 
 const log = (message: string) => console.error(`${new Date().toISOString()} ${message}`);
 
-/** `ready` runs once the database is open and before any request is answered. */
-export async function runServer(s: ServerSettings, ready: (service: Service) => Promise<void> = async () => {}): Promise<void> {
+/** `ready` runs once the database is open. */
+export async function runServer(s: ServerSettings, ready: () => void = () => {}): Promise<void> {
   // Take the port first: a second copy leaves at once, and callers wait for the database instead of failing.
   let open!: (app: Awaited<ReturnType<typeof createApp>>) => void;
   const app = new Promise<Awaited<ReturnType<typeof createApp>>>((resolve) => { open = resolve; });
@@ -61,16 +61,16 @@ export async function runServer(s: ServerSettings, ready: (service: Service) => 
     const x = serve({ fetch: async (request, env) => (await app).fetch(request, env), port: s.port, hostname: s.host }, () => resolve(x));
     x.once('error', (e: NodeJS.ErrnoException) => reject(e.code === 'EADDRINUSE' ? new Error(`Port ${s.port} is in use. Is agent-memory already running?`) : e));
   });
-  const service = await Service.open({ database: s.database, distiller: s.llm, embedder: s.embed, reranker: s.rerankFolder ? crossEncoder(s.rerankFolder, log) : undefined, monthlyTokenLimit: s.monthlyTokenLimit })
+  const service = await Service.open({ database: s.database, distiller: s.llm, embedder: s.embed, reranker: s.rerankFolder ? crossEncoder(s.rerankFolder, log) : undefined, monthlyTokenLimit: s.monthlyTokenLimit, price: s.price, people: s.people })
     .then(async (x) => {
-      await ready(x);
-      open(await createApp({ service: x, origin: s.origin, webDir: fileURLToPath(new URL('../../web', import.meta.url)), oidc: s.oidc, openRegistration: s.openRegistration, addressHeader: s.addressHeader, log }));
+      open(await createApp({ service: x, origin: s.origin, webDir: fileURLToPath(new URL('../../web', import.meta.url)), people: s.people, log }));
       return x;
     })
     // The open port would keep the process alive, and whatever watches over it would not start it again.
     .catch((e: Error) => { log(`could not start: ${e.message}`); process.exit(1); });
   service.startWorker(log);
-  log(`agent-memory is running at ${s.origin} (listening on ${s.host}:${s.port}; distilling: ${s.llm ?? 'off'}; search by meaning: ${s.embed ?? 'built in'}; reranking: ${s.rerankFolder ? 'on' : 'off'})`);
+  ready();
+  log(`agent-memory is running at ${s.origin} (listening on ${s.host}:${s.port}; distilling: ${s.llm ?? 'off'}; search by meaning: ${s.embed ?? 'built in'}; reranking: ${s.rerankFolder ? 'on' : 'off'}; people: ${{ access: 'Agent Access', me: 'one, with the owner key', host: 'from the host app' }[s.people.kind]})`);
 
   await new Promise<void>((resolve) => { for (const signal of ['SIGINT', 'SIGTERM'] as const) process.once(signal, () => resolve()); });
   log('stopping');
@@ -81,9 +81,12 @@ export async function runServer(s: ServerSettings, ready: (service: Service) => 
   process.exit(0);
 }
 
-function required(env: NodeJS.ProcessEnv, name: string): string {
-  if (!env[name]) throw new Error(`${name} is not set.`);
-  return env[name];
+/** Such as "100/500": for a million tokens in, and out. */
+function price(value: string | undefined): ServerSettings['price'] {
+  if (!value) return DEFAULT_PRICE;
+  const [, input, output] = /^(\d+(?:\.\d+)?)\/(\d+(?:\.\d+)?)$/.exec(value) ?? [];
+  if (!input || !output) throw new Error(`AGENT_MEMORY_CREDITS must be two numbers such as 100/500, not "${value}".`);
+  return { input: Number(input), output: Number(output) };
 }
 function onOrOff(env: NodeJS.ProcessEnv, name: string): boolean {
   const value = env[name] || 'off';

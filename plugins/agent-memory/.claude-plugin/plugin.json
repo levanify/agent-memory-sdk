@@ -1,6 +1,6 @@
 {
   "name": "agent-memory",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "One memory you own, shared by every AI agent you use. Recalls what matters and saves each turn to your own agent-memory server.",
   "author": {
     "name": "agent-memory-sdk contributors"
@@ -21,8 +21,8 @@
     },
     "token": {
       "type": "string",
-      "title": "Connection token",
-      "description": "Made for Claude Code in the memory dashboard.",
+      "title": "Key for this agent",
+      "description": "In the memory dashboard, Connections, Connect an agent shows where to get it.",
       "sensitive": true,
       "required": true
     }
@@ -32,7 +32,8 @@
       "type": "http",
       "url": "${user_config.url}/mcp",
       "headers": {
-        "Authorization": "Bearer ${user_config.token}"
+        "Authorization": "Bearer ${user_config.token}",
+        "Agent-Memory-Platform": "claude-code"
       }
     }
   }

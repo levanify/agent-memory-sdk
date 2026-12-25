@@ -15,7 +15,7 @@ import { spawn } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
 import { Service } from '../src/core/service.js';
-import { heldOn, heldOut, holdsEvidence, load, order, turnsOf, type Question } from './data.js';
+import { heldOn, heldOut, holdsEvidence, load, nobody, order, turnsOf, type Question } from './data.js';
 
 interface Answer { id: string; answer: string }
 const { values: o, positionals } = parseArgs({ allowPositionals: true, options: { recall: { type: 'string' }, answer: { type: 'string' }, grade: { type: 'string' }, n: { type: 'string', default: '120' }, db: { type: 'string', default: 'memory:' }, model: { type: 'string', default: 'haiku' }, judge: { type: 'string', default: 'sonnet' }, at: { type: 'string', default: '6' }, tuning: { type: 'boolean', default: false }, budget: { type: 'string', default: '4000' } } });
@@ -26,18 +26,18 @@ const eachOf = async <T>(items: T[], at: number, work: (x: T) => Promise<void>) 
 };
 
 if (o.recall) {
-  const service = await Service.open({ database: o.db });
+  const service = await Service.open({ database: o.db, people: nobody });
   const lines: string[] = [];
   let complete = 0;
   await eachOf(questions, o.db === 'memory:' ? 1 : Number(o.at), async (q) => {
-    const { userId, ownerKey } = await service.accounts.createUser({ name: q.question_id });
-    const memory = service.memory((await service.accounts.principal(ownerKey))!);
+    const who = await service.connections.forPerson({ person: q.question_id, organization: null });
+    const memory = service.memory(who);
     const turns = turnsOf(q);
     for (let i = 0; i < turns.length; i += 100) await memory.ingest(turns.slice(i, i + 100), { platform: 'chat' });
     const { text } = await memory.recall({ query: q.question, budget: Number(o.budget) });
     lines.push(JSON.stringify({ id: q.question_id, text }));
     if (holdsEvidence(q, text)) complete++;
-    await service.accounts.deleteUser(userId);
+    await service.connections.erase(who.userId);
   });
   writeFileSync(o.recall, lines.join('\n'));
   console.log(`${lines.length} questions, ${Math.round(lines.reduce((sum, l) => sum + JSON.parse(l).text.length / 4, 0) / lines.length)} tokens on average, all the evidence in view for ${(100 * complete / lines.length).toFixed(1)} %`);

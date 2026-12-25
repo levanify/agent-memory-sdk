@@ -7,7 +7,7 @@
  * 1.4, and match Codex. If they are wrong the hook does nothing.
  */
 import { join } from 'node:path';
-import { additionalContext, bearer, isOwnTool, mcpServer, mcpUrl, nestedHooks, str, type Host } from './types.js';
+import { additionalContext, headersOf, isOwnTool, mcpServer, mcpUrl, nestedHooks, str, type Host } from './types.js';
 
 export const museCode: Host = {
   id: 'muse-code',
@@ -34,7 +34,7 @@ export const museCode: Host = {
       { kind: 'need', file: settings, path: ['schema_version'], value: 1 }, // Without it every muse command fails.
       ...nestedHooks(this, settings, 5, c.command),
       // Optional, because Muse refuses to run at all while a required server is down.
-      ...mcpServer(c, settings, { transport: 'streamable_http', url: mcpUrl(c.url), headers: bearer(c.token), mode: 'optional' }, 'mcp_servers'),
+      ...mcpServer(c, settings, { transport: 'streamable_http', url: mcpUrl(c.url), headers: headersOf(c), mode: 'optional' }, 'mcp_servers'),
     ];
   },
   bareEnvironment: true, // Documented: "a cleared environment with a small allowlist".

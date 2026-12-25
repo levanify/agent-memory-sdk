@@ -1,11 +1,12 @@
 /** Everything a running server needs, wired together, plus the one background loop. */
 import type { Stats } from '../types.js';
-import { Accounts, type Principal } from './accounts.js';
+import { Connections, type Principal } from './connections.js';
 import { openDb, type Db, type Sql } from './db.js';
-import { DistillWorker, type DistillResult } from './distill.js';
+import { DEFAULT_PRICE, DistillWorker, type DistillOptions, type DistillResult } from './distill.js';
 import { Memory } from './engine.js';
 import { builtIn, embedRows } from './meaning.js';
 import { distillerFrom, embedderFrom, type Distiller, type Embedder, type Reranker } from './models.js';
+import type { Directory } from './whose.js';
 
 export interface ServiceOptions {
   database: string;
@@ -14,8 +15,12 @@ export interface ServiceOptions {
   embedder?: Embedder | string;
   /** Reads the best results of a search again. See core/cross-encoder.ts for the one that runs on this machine. Unset: none. */
   reranker?: Reranker;
-  /** Model tokens one user may spend per month; null for no limit. */
+  /** Model tokens one memory may spend per month; null for no limit. */
   monthlyTokenLimit?: number | null;
+  /** Says whether somebody still has the memory that work in the background is for, and holds the credits it costs. */
+  people: Directory;
+  /** Credits for a million model tokens, where work costs credits. */
+  price?: DistillOptions['price'];
 }
 
 export const DEFAULT_MONTHLY_TOKENS = 5_000_000;
@@ -24,12 +29,12 @@ const EMBED_BATCH = 64;
 const USERS_AT_ONCE = 4;
 
 export class Service {
-  readonly accounts: Accounts;
+  readonly connections: Connections;
   private timer?: NodeJS.Timeout;
   private working?: Promise<void>;
 
-  private constructor(readonly db: Db, private readonly distiller: Distiller | null, private readonly embedder: Embedder, private readonly reranker: Reranker | null, private readonly monthlyTokenLimit: number | null) {
-    this.accounts = new Accounts(db);
+  private constructor(readonly db: Db, private readonly distiller: Distiller | null, private readonly embedder: Embedder, private readonly reranker: Reranker | null, private readonly distilling: DistillOptions) {
+    this.connections = new Connections(db);
   }
 
   static async open(o: ServiceOptions): Promise<Service> {
@@ -38,15 +43,17 @@ export class Service {
     const db = await openDb(o.database);
     // Vectors from different models cannot be compared, so a change of model starts them over.
     for (const t of ['events', 'facts']) await db.admin.query(`update ${t} set embedding = null, embedding_model = null where embedding_model <> $1`, [embedder.name]);
-    return new Service(db, distiller, embedder, o.reranker ?? null, o.monthlyTokenLimit === undefined ? DEFAULT_MONTHLY_TOKENS : o.monthlyTokenLimit);
+    return new Service(db, distiller, embedder, o.reranker ?? null, {
+      people: o.people, price: o.price ?? DEFAULT_PRICE, monthlyTokenLimit: o.monthlyTokenLimit === undefined ? DEFAULT_MONTHLY_TOKENS : o.monthlyTokenLimit,
+    });
   }
 
   memory(who: Principal): Memory { return new Memory(this.db, { embedder: this.embedder, reranker: this.reranker }, who); }
 
   get canDistil(): boolean { return this.distiller !== null; }
-  private worker(): DistillWorker | null { return this.distiller && new DistillWorker(this.db, this.distiller, { monthlyTokenLimit: this.monthlyTokenLimit }); }
+  private worker(): DistillWorker | null { return this.distiller && new DistillWorker(this.db, this.connections, this.distiller, this.distilling); }
 
-  /** Distil one user's pending turns now. */
+  /** Distil one memory's pending turns now. */
   async distil(userId: string): Promise<DistillResult | null> { return (await this.worker()?.run(userId)) ?? null; }
 
   /** Run the background work. Any number of processes may do this at once; the database keeps them apart. */
@@ -61,7 +68,6 @@ export class Service {
   }
 
   async tick(log: (message: string) => void = () => {}): Promise<void> {
-    await this.accounts.prune();
     await this.embedPending().catch((e: Error) => log(`embedding failed, will retry: ${e.message}`));
     const worker = this.worker();
     if (!worker) return;
@@ -97,7 +103,7 @@ export class Service {
       events: events!.n, sessions: events!.sessions, pending: events!.pending,
       facts: { active: 0, superseded: 0, disputed: 0, archived: 0, ...Object.fromEntries(facts.map((f) => [f.status, f.n])) },
       platforms: platforms.map((p) => ({ platform: p.platform, events: p.events, lastAt: p.last_at.toISOString() })),
-      llm: { model: this.distiller?.name ?? null, monthCalls: usage?.calls ?? 0, monthInputTokens: usage?.i ?? 0, monthOutputTokens: usage?.o ?? 0, monthTokenLimit: this.monthlyTokenLimit, lastError: work?.last_error ?? null },
+      llm: { model: this.distiller?.name ?? null, monthCalls: usage?.calls ?? 0, monthInputTokens: usage?.i ?? 0, monthOutputTokens: usage?.o ?? 0, monthTokenLimit: this.distilling.monthlyTokenLimit, lastError: work?.last_error ?? null },
       embeddings: { model: this.embedder.name },
       reranker: this.reranker && { model: this.reranker.name, ready: this.reranker.ready },
     };

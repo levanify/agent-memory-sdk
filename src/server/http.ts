@@ -1,56 +1,51 @@
 /** The HTTP face: who is calling, what they sent, and which engine call answers it. No rules live here. */
 import { readdir, readFile } from 'node:fs/promises';
 import { extname, join, relative, sep } from 'node:path';
-import { createMcpHandler, type AuthInfo } from '@modelcontextprotocol/server';
+import { AccessError, type Identity, type People } from '@agent-access/client';
+import { createMcpHandler } from '@modelcontextprotocol/server';
 import { Hono, type Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
-import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import { HTTPException } from 'hono/http-exception';
 import { z } from 'zod';
-import { type Me, BriefQuery, ClientChange, ClientInput, EventInput, FactChange, FactInput, FactsQuery, ImportInput, MemoryError, PageQuery, RecallQuery, SessionsQuery } from '../types.js';
-import type { Principal, TokenKind } from '../core/accounts.js';
+import { type Connecting, type Me, BriefQuery, ClientChange, EventInput, FactChange, FactInput, FactsQuery, ImportInput, MemoryError, PageQuery, RecallQuery, SessionsQuery } from '../types.js';
+import type { Principal } from '../core/connections.js';
 import type { Memory } from '../core/engine.js';
 import type { Service } from '../core/service.js';
+import type { Whose } from '../core/whose.js';
 import { VERSION } from '../version.js';
+import { callers } from './callers.js';
 import { mcpServer } from './mcp.js';
-import { bearerChallenge, createOAuth, type OAuthOptions } from './oauth.js';
 
 export interface HttpOptions {
   service: Service;
   /** Public address without a trailing slash, for example https://memory.example.com. */
   origin: string;
   webDir: string;
-  oidc?: OAuthOptions['oidc'];
-  /** Let anyone who passes OIDC sign-in get an account. */
-  openRegistration?: boolean;
-  /** Header in which a trusted proxy gives the caller's address. Unset: use the socket. */
-  addressHeader?: string;
+  /** Who people and agents are. The same as the service was opened with, and made for `origin` and `{origin}/mcp`. */
+  people: People;
   log?: (message: string) => void;
 }
 
 const STATUS = { invalid: 400, unauthorized: 401, forbidden: 403, not_found: 404, conflict: 409 } as const;
-const COOKIE = 'agent_memory';
 const MB = 1024 * 1024;
 /** Fewer than the database pool, so that one user cannot hold all of it. */
 const MAX_AT_ONCE = 4;
 const MAX_WAITING = 60;
 
-/** Where each kind of token works: one a chat app got through OAuth only for MCP, a dashboard session only as its cookie. */
-const WORKS_AT: Record<TokenKind, ('api' | 'dashboard' | 'mcp')[]> = { static: ['api', 'mcp'], session: ['dashboard'], access: ['mcp'] };
-const bearerToken = (c: Context): string | undefined => c.req.header('authorization')?.match(/^Bearer\s+(\S+)$/i)?.[1];
-
-type Env = { Variables: { who: Principal & { viaCookie: boolean }; memory: Memory } };
+type Env = { Variables: { who: Principal; identity: Identity; whose: Whose; memory: Memory } };
 
 const SessionRef = PageQuery.extend({ platform: z.string().min(1), session: z.string().min(1) });
 
 export async function createApp(o: HttpOptions): Promise<Hono<Env>> {
-  const { service } = o;
-  const { accounts } = service;
+  const { service, people } = o;
+  const { connections } = service;
+  const caller = callers(people, connections);
   const secure = o.origin.startsWith('https://');
   const app = new Hono<Env>();
 
   app.onError((e, c) => {
     if (e instanceof MemoryError) return c.json({ error: { code: e.code, message: e.message } }, STATUS[e.code]);
+    if (e instanceof AccessError) return c.json({ error: { code: e.code, message: e.message } }, e.status);
     if (e instanceof z.ZodError) return c.json({ error: { code: 'invalid', message: e.issues.map((i) => `${i.path.join('.') || 'body'}: ${i.message}`).join('; ') } }, 400);
     if (e instanceof HTTPException) return c.json({ error: { code: 'invalid', message: e.message || 'Bad request' } }, e.status);
     o.log?.(`${c.req.method} ${c.req.path} failed: ${e.stack ?? e.message}`);
@@ -59,7 +54,8 @@ export async function createApp(o: HttpOptions): Promise<Hono<Env>> {
   app.use(bodyLimit({ maxSize: 8 * MB }), async (c, next) => {
     await next();
     c.res.headers.set('x-content-type-options', 'nosniff');
-    c.res.headers.set('referrer-policy', 'no-referrer');
+    // The pages for signing in have a policy of their own, which their form needs.
+    if (!c.res.headers.has('referrer-policy')) c.res.headers.set('referrer-policy', 'no-referrer');
     if (secure) c.res.headers.set('strict-transport-security', 'max-age=31536000');
   });
 
@@ -68,53 +64,30 @@ export async function createApp(o: HttpOptions): Promise<Hono<Env>> {
     return c.json({ ok: true, version: VERSION });
   });
 
-  // -- signing in to the dashboard
+  // -- signing in and out, and where agents learn how to
 
-  const attempts = new Map<string, { n: number; until: number }>();
-  const address = (c: Context) => (o.addressHeader && c.req.header(o.addressHeader)?.split(',').at(-1)?.trim())
-    || (c.env as { incoming?: { socket?: { remoteAddress?: string } } } | undefined)?.incoming?.socket?.remoteAddress || 'unknown';
-  /** Owner keys are 256 random bits, so this is about load, not guessing. */
-  const slowDown = (key: string) => {
-    const now = Date.now();
-    if (attempts.size > 10_000) attempts.clear();
-    const a = attempts.get(key);
-    if (!a || a.until < now) attempts.set(key, { n: 1, until: now + 60_000 });
-    else if (++a.n > 20) throw new HTTPException(429, { message: 'Too many attempts. Wait a minute.' });
-  };
+  app.use(async (c, next) => await people.handle(c.req.raw) ?? next());
+
+  // -- everything else is for somebody
+
   const sameOrigin = (c: Context) => {
     if (c.req.header('origin') !== o.origin && c.req.header('sec-fetch-site') !== 'same-origin') throw new MemoryError('forbidden', 'This request came from another site.');
   };
-  app.post('/v1/login', async (c) => {
-    sameOrigin(c);
-    slowDown(address(c));
-    const { key } = await body(c, z.object({ key: z.string().trim().min(1).max(200) }));
-    const user = await accounts.userByOwnerKey(key);
-    if (!user) throw new MemoryError('unauthorized', 'That key is not right.');
-    const s = await accounts.ownerSession(user.userId, 'dashboard');
-    setCookie(c, COOKIE, s.token, { httpOnly: true, sameSite: 'Strict', secure, path: '/', expires: s.expiresAt });
-    return c.json({ name: user.name, role: 'owner' });
-  });
-  app.post('/v1/logout', async (c) => {
-    sameOrigin(c);
-    const token = getCookie(c, COOKIE);
-    if (token) await accounts.endSession(token);
-    deleteCookie(c, COOKIE, { path: '/', secure });
-    return c.json({ ok: true });
-  });
-
-  // -- everything else needs a token
-
   app.use('/v1/*', async (c, next) => {
-    const bearer = bearerToken(c);
-    const cookie = bearer ? undefined : getCookie(c, COOKIE);
-    const token = bearer ?? cookie;
-    const who = token ? await accounts.principal(token) : null;
-    if (!who || !WORKS_AT[who.kind].includes(cookie ? 'dashboard' : 'api')) throw new MemoryError('unauthorized', 'Sign in, or send a valid token.');
-    if (cookie && !['GET', 'HEAD'].includes(c.req.method)) sameOrigin(c);
-    c.set('who', { ...who, viaCookie: cookie !== undefined });
-    c.set('memory', service.memory(who));
     c.header('cache-control', 'no-store');
-    await inTurn(who.userId, next);
+    const agent = c.req.header('authorization') !== undefined;
+    const found = agent ? await caller.agent(c.req.raw) : await caller.person(c.req.raw, c.req.query('organization'));
+    if (found instanceof Response || !found) {
+      const how = found?.headers.get('www-authenticate');
+      return c.json({ error: { code: 'unauthorized', message: 'Sign in, or send the key of an agent.' } }, 401, how ? { 'www-authenticate': how } : {});
+    }
+    if (!agent && !['GET', 'HEAD'].includes(c.req.method)) sameOrigin(c);
+    c.set('who', found.who);
+    c.set('identity', found.identity);
+    c.set('whose', found.whose);
+    c.set('memory', service.memory(found.who));
+    await inTurn(found.who.userId, next);
+    return undefined;
   });
   /** One user's burst may fill a queue of its own, not the database connections everyone shares. */
   const lanes = new Map<string, { running: number; waiting: (() => void)[] }>();
@@ -138,7 +111,14 @@ export async function createApp(o: HttpOptions): Promise<Hono<Env>> {
   const query = <T extends z.ZodType>(c: Context, schema: T): z.output<T> => schema.parse(c.req.query());
   const body = async <T extends z.ZodType>(c: Context, schema: T): Promise<z.output<T>> => schema.parse(await c.req.json().catch(() => { throw new MemoryError('invalid', 'The body must be JSON.'); }));
 
-  app.get('/v1/me', async (c) => c.json({ name: await accounts.userName(c.var.who.userId), role: c.var.who.role, channel: c.var.who.channel, clientId: c.var.who.clientId } satisfies Me));
+  app.get('/v1/me', (c) => {
+    const { who: { role, channel, scopes, clientId, platform }, identity, whose } = c.var;
+    return c.json({
+      name: identity.person.name, role, channel, scopes: [...scopes], clientId, platform, organization: whose.organization,
+      organizations: people.kind === 'me' ? null : identity.organizations.map(({ id, name }) => ({ id, name })),
+    } satisfies Me);
+  });
+  app.get('/v1/connecting', async (c) => { owner(c); return c.json(await people.connecting(c.var.identity) satisfies Connecting); });
   app.post('/v1/events', async (c) => c.json(await c.var.memory.ingest((await body(c, z.object({ events: z.array(EventInput).min(1).max(100) }))).events)));
   app.get('/v1/brief', async (c) => c.json(await c.var.memory.brief(query(c, BriefQuery))));
   app.post('/v1/recall', async (c) => c.json(await c.var.memory.recall(await body(c, RecallQuery))));
@@ -155,10 +135,8 @@ export async function createApp(o: HttpOptions): Promise<Hono<Env>> {
   app.delete('/v1/sessions', async (c) => c.json(await c.var.memory.eraseEvents(query(c, SessionRef))));
   app.delete('/v1/events/:id', async (c) => c.json(await c.var.memory.eraseEvents({ ids: [c.req.param('id')] })));
 
-  app.get('/v1/clients', async (c) => c.json({ clients: await accounts.listClients(owner(c).userId) }));
-  app.post('/v1/clients', async (c) => c.json(await accounts.addClient(owner(c).userId, await body(c, ClientInput))));
-  app.patch('/v1/clients/:id', async (c) => c.json({ client: await accounts.updateClient(owner(c).userId, c.req.param('id'), await body(c, ClientChange)) }));
-  app.delete('/v1/clients/:id', async (c) => c.json({ client: await accounts.revokeClient(owner(c).userId, c.req.param('id')) }));
+  app.get('/v1/clients', async (c) => c.json({ clients: await connections.list(owner(c).userId) }));
+  app.patch('/v1/clients/:id', async (c) => c.json({ client: await connections.update(owner(c).userId, c.req.param('id'), await body(c, ClientChange)) }));
 
   app.get('/v1/stats', async (c) => c.json(await service.stats(owner(c).userId)));
   app.post('/v1/consolidate', async (c) => {
@@ -207,24 +185,13 @@ export async function createApp(o: HttpOptions): Promise<Hono<Env>> {
 
   // -- MCP, for agents and chat apps
 
-  const resource = `${o.origin}/mcp`;
-  const mcp = createMcpHandler(({ authInfo }) => mcpServer(service.memory(authInfo!.extra!.who as Principal)), { onerror: (e) => o.log?.(`mcp: ${e.message}`) });
+  const mcp = createMcpHandler(({ authInfo }) => mcpServer(service.memory(authInfo!.extra!.who as Principal), authInfo!.scopes), { onerror: (e) => o.log?.(`mcp: ${e.message}`) });
   app.all('/mcp', async (c) => {
-    const token = bearerToken(c);
-    const who = token ? await accounts.principal(token) : null;
-    if (!who || !WORKS_AT[who.kind].includes('mcp') || (who.resource !== null && who.resource !== resource)) {
-      return c.json({ error: { code: 'unauthorized', message: 'Sign in to connect.' } }, 401, { 'www-authenticate': bearerChallenge(o.origin, token ? 'invalid_token' : undefined) });
-    }
-    const authInfo: AuthInfo = { token: token!, clientId: who.appId ?? who.clientId, scopes: ['memory'], extra: { who } };
-    return inTurn(who.userId, () => mcp.fetch(c.req.raw, { authInfo }));
+    const found = await caller.agent(c.req.raw);
+    if (found instanceof Response) return found;
+    const { who } = found;
+    return inTurn(who.userId, () => mcp.fetch(c.req.raw, { authInfo: { token: '', clientId: who.clientId, scopes: [...who.scopes], extra: { who } } }));
   });
-
-  app.route('/', createOAuth({
-    origin: o.origin, oidc: o.oidc, clientAddress: address,
-    store: Object.assign(Object.create(accounts) as typeof accounts, {
-      userByIdentity: (id: Parameters<typeof accounts.userByIdentity>[0]) => accounts.userByIdentity(id, o.openRegistration ?? false),
-    }),
-  }));
 
   // -- the dashboard: a fixed set of files, read once, so no request path ever reaches the disk
 

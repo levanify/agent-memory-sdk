@@ -73,10 +73,10 @@ jobs:
       - uses: actions/checkout@v4
       # The steps of docs/self-hosting.md, a restart included.
       - run: |
-          echo "POSTGRES_PASSWORD=$(openssl rand -hex 24)" > .env
-          docker compose up -d --build --wait
-          key=$(docker compose exec -T server agent-memory user add "Test" | grep -o 'am_owner_[^ ]*')
+          key=$(openssl rand -hex 24)
           echo "::add-mask::$key"
+          printf 'POSTGRES_PASSWORD=%s\nOWNER_KEY=%s\n' "$(openssl rand -hex 24)" "$key" > .env
+          docker compose up -d --build --wait
           memory() { docker compose exec -T -e AGENT_MEMORY_OWNER_KEY="$key" -e AGENT_MEMORY_HOME=/tmp/m server agent-memory "$@"; }
           memory login http://127.0.0.1:7490
           memory remember "Uses metric units"

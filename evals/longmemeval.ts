@@ -15,7 +15,7 @@ import { appendFileSync, existsSync, readFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
 import { crossEncoder } from '../src/core/cross-encoder.js';
 import { Service } from '../src/core/service.js';
-import { heldOut, load, turnsOf, type Question } from './data.js';
+import { heldOut, load, nobody, turnsOf, type Question } from './data.js';
 
 const { values, positionals } = parseArgs({ allowPositionals: true, options: {
   every: { type: 'string', default: '1' }, at: { type: 'string', default: '8' }, db: { type: 'string', default: 'memory:' }, rerank: { type: 'string' },
@@ -38,7 +38,7 @@ const results = new Map(saved().map((r) => [r.id, r]));
 
 const reranker = values.rerank ? crossEncoder(values.rerank, (m) => console.error(m), 600_000) : undefined;
 for (let i = 0; reranker && !reranker.ready; i++) { if (i > 1800) throw new Error('The reranker did not get ready.'); await new Promise((r) => setTimeout(r, 500)); }
-const service = await Service.open({ database: values.db, reranker: reranker && {
+const service = await Service.open({ database: values.db, people: nobody, reranker: reranker && {
   name: reranker.name, ready: true,
   score: async (q, p) => {
     const s = await reranker.score(q, p);
@@ -48,8 +48,9 @@ const service = await Service.open({ database: values.db, reranker: reranker && 
 } });
 
 async function one(q: Question): Promise<Result> {
-  const { userId, ownerKey } = await service.accounts.createUser({ name: q.question_id });
-  const memory = service.memory((await service.accounts.principal(ownerKey))!);
+  const who = await service.connections.forPerson({ person: q.question_id, organization: null });
+  const { userId } = who;
+  const memory = service.memory(who);
   const turns = turnsOf(q);
   for (let i = 0; i < turns.length; i += 100) await memory.ingest(turns.slice(i, i + 100), { platform: 'longmemeval' });
 

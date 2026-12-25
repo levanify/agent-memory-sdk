@@ -56,7 +56,7 @@ For facts, `anthropic/claude-haiku-5-5` and `openai/<model>` work too, with an A
 |---|---|---|
 | Claude Code, Codex, Antigravity, Gemini CLI, GitHub Copilot CLI, Muse Code | hooks and MCP | Every turn is saved. The brief and clear matches are added on their own. |
 | Cursor (Grok Build desktop) | hooks and MCP | Every turn is saved. The brief is added on its own; later recall is up to the model. |
-| ChatGPT, Claude apps, Claude Duet, Grok, Grok Bot, Gemini app, Manus, Muse | MCP | The model decides when to recall and what to save. Needs a server with a public https address. |
+| ChatGPT, Claude apps, Claude Duet, Grok, Grok Bot, Gemini app, Manus, Muse | MCP | The model decides when to recall and what to save. Needs a server with a public https address and Agent Access. |
 | Your own agent | [client library](docs/integrate.md) or HTTP | Whatever you build. |
 
 `agent-memory connect <platform>` does the work or prints the steps. No chat app lets an outside service record its conversations, so memory there is partial by nature. You can import ChatGPT and Claude exports.
@@ -89,7 +89,69 @@ These are estimates at December 2026 prices, with the arithmetic in the [researc
 docker compose up -d
 ```
 
-One stateless container and one Postgres with the `vector` extension. [docs/self-hosting.md](docs/self-hosting.md) covers AWS, Azure, Google Cloud, company sign-in and backups. There is no separate paid edition with other code.
+One stateless container and one Postgres with the `vector` extension, once `.env` says who may use it. [docs/self-hosting.md](docs/self-hosting.md) covers that, AWS, Azure, Google Cloud and backups. For one person, a key is enough. For several, or for chat apps, people sign in through Agent Access, which also decides what each agent may do. Everyone has a memory of their own, and one more in each organization they belong to; nobody else sees either. There is no separate paid edition with other code.
+
+## Set up Agent Access
+
+[Agent Access](https://github.com/levanify/agent-access-sdk) is a small server of its own. It keeps the accounts, groups and invitations for every Agent Kit product, so people sign in once for all of them. You need it when several people use one server, or for chat apps such as ChatGPT and Claude. Alone, an owner key is enough.
+
+**1. Start Agent Access**
+
+```sh
+git clone https://github.com/levanify/agent-access-sdk.git
+cd agent-access-sdk
+pnpm install
+pnpm dev
+```
+
+It prints its address, http://localhost:8788, and an owner key. Sign in with the key, and give your name and email address. You now run this server.
+
+**2. Connect Agent Memory**
+
+In Agent Access open **Projects**, and fill in **Connect a project**:
+
+| Field | On your own computer | On a server |
+| --- | --- | --- |
+| Name | Agent Memory | Agent Memory |
+| Address | `http://127.0.0.1:7490` | `https://memory.example.com` |
+| Sign-in address | `http://127.0.0.1:7490/access/callback` | `https://memory.example.com/access/callback` |
+| MCP address | `http://127.0.0.1:7490/mcp` | `https://memory.example.com/mcp` |
+| Agents may be allowed to | `read`, `write` | the same |
+
+Press **Connect**. It shows three settings, and the secret only this once.
+
+**3. Give Agent Memory the three settings**
+
+With the values you got:
+
+```sh
+export AGENT_ACCESS_URL=http://localhost:8788
+export AGENT_ACCESS_ID=project_…
+export AGENT_ACCESS_SECRET=secret_…
+agent-memory serve
+```
+
+Open http://127.0.0.1:7490 and sign in. You go to Agent Access, and come back signed in.
+
+**4. Bring people in**
+
+In Agent Access, make an organization and invite people to it by email address. A memory is never shared. Each person has one of their own, and one more in each organization they are in.
+
+**5. Connect an agent**
+
+```sh
+agent-memory connect codex --url http://127.0.0.1:7490
+```
+
+It asks for a key. Make one in Agent Access, under **Your agents**. A chat app needs only the MCP address, and sends its person to sign in.
+
+**Good to know**
+
+- Set only one of `AGENT_ACCESS_…`, `HOST_APP_…` and `OWNER_KEY`. With two of them the server does not start.
+- Decide before you begin to work. With another one of the three, people get other IDs, and cannot open what they made before.
+- Outside your own computer both servers need an `https://` address. Set `AGENT_MEMORY_ORIGIN` to the one of the memory. [Run Agent Access](https://github.com/levanify/agent-access-sdk/blob/main/docs/self-hosting.md) has its settings, with sign-in by Google or a company account.
+- With `docker compose`, put the three settings in `.env`. In Docker, `localhost` is the container itself, so give Agent Access an address that the container can reach too.
+- Whoever is removed in Agent Access loses access here within about a minute.
 
 ## What is proven and what is not
 
@@ -122,7 +184,7 @@ The best result we have found published is 100% and 96.0% in the last two column
 
 ## Should you use this?
 
-Look at the alternatives first. [Hindsight](https://github.com/hindsightai/hindsight), [Mem0](https://github.com/mem0ai/mem0), [Honcho](https://github.com/plastic-labs/honcho) and [ai-memory](https://github.com/akitaonrails/ai-memory) are older, larger and good. This project is for you if you want this combination: one memory per person across tools, your raw conversations kept for good, sign-in for cloud apps built in, erasing that reaches derived facts, a permissive licence, and little enough code to read. Our [comparison](reports/Portable%20agent%20memory%20system.md) says plainly that this gap is narrow.
+Look at the alternatives first. [Hindsight](https://github.com/hindsightai/hindsight), [Mem0](https://github.com/mem0ai/mem0), [Honcho](https://github.com/plastic-labs/honcho) and [ai-memory](https://github.com/akitaonrails/ai-memory) are older, larger and good. This project is for you if you want this combination: one memory per person across tools, your raw conversations kept for good, erasing that reaches derived facts, a permissive licence, and little enough code to read. Our [comparison](reports/Portable%20agent%20memory%20system.md) says plainly that this gap is narrow.
 
 ## Development
 

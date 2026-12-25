@@ -175,4 +175,20 @@ ${searchFunctions('facts')}
 `, `
 -- When the user last said a fact again. Null if they said it once. "since" stays the day it became true.
 alter table facts add column said_at timestamptz;
+`, `
+-- Accounts, keys and signing in belong to Agent Access now. A row in "users" is one memory: a person's own
+-- when organization is null, else theirs in that organization. Both are the ids Agent Access gives.
+drop table tokens, oauth_apps, oauth_grants;
+alter table users add column person text, add column organization text;
+-- Someone who was here alone still is, and keeps everything.
+update users set person = 'me', organization = 'home' where (select count(*) from users) = 1;
+update users set person = id::text where person is null;
+alter table users alter column person set not null, add unique nulls not distinct (person, organization),
+  drop column tenant_id, drop column name, drop column owner_key_hash, drop column issuer, drop column subject;
+drop table tenants;
+-- One row for each agent, by its id there, with what the user set for it here. Null is the user in person.
+delete from clients where role = 'owner';
+alter table clients add column agent text;
+update clients set agent = id::text;
+alter table clients add unique nulls not distinct (user_id, agent), drop column role, drop column channel, drop column revoked_at;
 `];

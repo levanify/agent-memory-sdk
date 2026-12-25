@@ -42,6 +42,7 @@ export interface ConnectContext {
   env: Env;
   url: string;
   token: string;
+  platform: HostId;
   command: (event: HookEvent) => string;
 }
 
@@ -90,7 +91,8 @@ export const nestedHooks = (host: Pick<Host, 'hooks'>, file: string, timeout: nu
   }));
 
 export const mcpUrl = (url: string): string => `${url.replace(/\/+$/, '')}/mcp`;
-export const bearer = (token: string) => ({ Authorization: `Bearer ${token}` });
+/** Who the agent is, and what it is: agents of one person may share a key. */
+export const headersOf = (c: ConnectContext) => ({ Authorization: `Bearer ${c.token}`, 'Agent-Memory-Platform': c.platform });
 
 /** An MCP entry holds the token, so it only ever goes to the user's own files, never into a project. */
 export const mcpServer = ({ scope }: ConnectContext, file: string, value: Payload, key = 'mcpServers'): Edit[] =>

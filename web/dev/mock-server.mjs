@@ -2,7 +2,7 @@
 // Development only: serves web/ and the API in docs/http-api.md from memory, with sample data.
 //   node web/dev/mock-server.mjs            PORT=7497 by default
 //   DELAY=800 node web/dev/mock-server.mjs  slow answers, to see loading states
-// Sign in with `demo` for sample data or `new` for a user with nothing yet. Restart to reset.
+// "Sign in" signs in at once. "Only me" has the sample data, and the organization nothing yet. Restart to reset.
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { randomBytes } from 'node:crypto';
@@ -14,6 +14,7 @@ const PORT = Number(process.env.PORT ?? 7497);
 const DELAY = Number(process.env.DELAY ?? 0);
 const WEB = normalize(join(fileURLToPath(import.meta.url), '../..'));
 const TYPES = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.svg': 'image/svg+xml' };
+const IN_APPS = new Set(['chatgpt', 'manus', 'grok-bot']);
 const TRUST = ['external', 'agent', 'user', 'confirmed'];
 
 class Refused extends Error { constructor(status, code, message) { super(message); Object.assign(this, { status, code }); } }
@@ -37,12 +38,12 @@ function emptyWorld() {
 
 function sampleWorld() {
   const world = emptyWorld();
-  world.clients = CLIENTS.map(([name, platform, channel, writeSpace, readSpaces, days, hours, extra]) => ({
-    id: id('c'), name, platform, role: 'agent', channel, writeSpace, readSpaces, createdAt: ago(days),
+  world.clients = CLIENTS.map(([name, platform, writeSpace, readSpaces, days, hours]) => ({
+    id: id('c'), name, platform, writeSpace, readSpaces, createdAt: ago(days),
     lastSeenAt: hours === null ? null : new Date(Date.now() - hours * 3_600_000).toISOString(),
-    mutedAt: null, revokedAt: extra?.revoked ? ago(extra.revoked) : null,
+    mutedAt: null,
   }));
-  const clientOf = (platform) => world.clients.find((c) => c.platform === platform && !c.revokedAt)?.id ?? null;
+  const clientOf = (platform) => world.clients.find((c) => c.platform === platform)?.id ?? null;
   const byKey = new Map();
   for (const [platform, project, space, days, time, key, turns] of CONVERSATIONS) {
     const start = new Date(ago(days, time)).getTime();
@@ -50,7 +51,7 @@ function sampleWorld() {
       const event = {
         id: id('e'), space, project, platform, client: clientOf(platform), session: `${platform}-${key}`,
         at: new Date(Math.min(start + i * 4 * 60_000, Date.now() - 1000 * (10 - i))).toISOString(),
-        trust: external ? 'external' : clientOf(platform) && world.clients.find((c) => c.id === clientOf(platform)).channel === 'hook' ? 'user' : 'agent',
+        trust: external ? 'external' : IN_APPS.has(platform) ? 'agent' : 'user',
         user, assistant,
       };
       byKey.set(`${key}.${i}`, event.id);
@@ -77,8 +78,8 @@ function sampleWorld() {
   return world;
 }
 
-const worlds = { demo: sampleWorld(), new: emptyWorld() };
-const signedIn = new Map(); // cookie value -> world name
+const STUDIO = 'org_studio';
+const worlds = new Map([[null, sampleWorld()], [STUDIO, emptyWorld()]]);
 
 // Queries ----------------------------------------------------------------
 
@@ -213,7 +214,9 @@ function exportAs(w, format) {
 // Routes: [method, pattern, handler(world, { params, query, body })] -----
 
 const ROUTES = [
-  ['GET', '/v1/me', () => ({ name: 'Owner', role: 'owner' })],
+  ['GET', '/v1/me', (_, { query }) => ({ name: 'Owner', role: 'owner', organization: query.organization ?? null, organizations: [{ id: STUDIO, name: 'Studio' }] })],
+  ['GET', '/v1/connecting', () => ({ address: `http://localhost:${PORT}/mcp`, page: 'https://access.example.com/agents', key: null })],
+  ['POST', '/v1/import', () => ({ stored: 0, facts: 0 })],
   ['GET', '/v1/facts', (w, { query }) => findFacts(w, query)],
   ['GET', '/v1/items/:id', (w, { params }) => {
     const fact = w.facts.find((f) => f.id === params.id);
@@ -234,14 +237,6 @@ const ROUTES = [
   ['POST', '/v1/recall', (w, { body }) => recall(w, body)],
   ['GET', '/v1/brief', (w, { query }) => brief(w, query)],
   ['GET', '/v1/clients', (w) => ({ clients: w.clients })],
-  ['POST', '/v1/clients', (w, { body }) => {
-    if (!body.name?.trim() || !body.platform?.trim()) throw invalid('A connection needs a name and a platform.');
-    checkSpaces(body);
-    const writeSpace = body.writeSpace ?? 'personal';
-    const client = { id: id('c'), name: body.name.trim(), platform: body.platform, role: 'agent', channel: body.channel ?? 'hook', writeSpace, readSpaces: body.readSpaces ?? [writeSpace], createdAt: now(), lastSeenAt: null, mutedAt: null, revokedAt: null };
-    w.clients.push(client);
-    return { client, token: `am_${randomBytes(24).toString('base64url')}` };
-  }],
   ['PATCH', '/v1/clients/:id', (w, { params, body }) => {
     const client = w.clients.find((c) => c.id === params.id);
     if (!client) throw missing('No such connection.');
@@ -249,12 +244,6 @@ const ROUTES = [
     const { muted, ...rest } = body;
     Object.assign(client, rest);
     if (muted !== undefined) client.mutedAt = muted ? now() : null;
-    return { client };
-  }],
-  ['DELETE', '/v1/clients/:id', (w, { params }) => {
-    const client = w.clients.find((c) => c.id === params.id);
-    if (!client) throw missing('No such connection.');
-    client.revokedAt = now();
     return { client };
   }],
   ['GET', '/v1/stats', (w) => stats(w)],
@@ -279,24 +268,15 @@ async function answer(req, res) {
   const url = new URL(req.url, `http://${req.headers.host}`);
   const json = (status, body, headers = {}) => res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store', ...headers }).end(JSON.stringify(body));
   if (url.pathname === '/healthz') return json(200, { ok: true });
+  if (url.pathname === '/access/signin') return res.writeHead(303, { location: url.searchParams.get('return') ?? '/', 'set-cookie': 'mock=in; HttpOnly; SameSite=Lax; Path=/' }).end();
+  if (url.pathname === '/access/signout') return res.writeHead(303, { location: '/', 'set-cookie': 'mock=; Path=/; Max-Age=0' }).end();
   if (!url.pathname.startsWith('/v1/')) return serveFile(url.pathname, res);
   if (DELAY) await new Promise((done) => setTimeout(done, DELAY));
   if (req.method !== 'GET' && req.headers.origin && req.headers.origin !== url.origin) throw new Refused(403, 'forbidden', 'Wrong origin.');
 
-  const cookie = /(?:^|; )am_session=([^;]+)/.exec(req.headers.cookie ?? '')?.[1];
-  if (req.method === 'POST' && url.pathname === '/v1/login') {
-    const { key } = await readBody(req);
-    if (!Object.hasOwn(worlds, String(key))) throw new Refused(401, 'unauthorized', 'Unknown key.');
-    const value = randomBytes(18).toString('base64url');
-    signedIn.set(value, key);
-    return json(200, { ok: true }, { 'set-cookie': `am_session=${value}; HttpOnly; SameSite=Strict; Path=/` });
-  }
-  if (req.method === 'POST' && url.pathname === '/v1/logout') {
-    signedIn.delete(cookie);
-    return json(200, { ok: true }, { 'set-cookie': 'am_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0' });
-  }
-  const world = worlds[signedIn.get(cookie)];
-  if (!world) throw new Refused(401, 'unauthorized', 'Sign in first.');
+  if (!/(^|; )mock=in/.test(req.headers.cookie ?? '')) throw new Refused(401, 'unauthorized', 'Sign in first.');
+  const world = worlds.get(url.searchParams.get('organization'));
+  if (!world) throw missing('No such organization.');
   const query = Object.fromEntries(url.searchParams);
   if (req.method === 'GET' && url.pathname === '/v1/export') {
     const [type, text] = exportAs(world, query.format);
@@ -327,4 +307,4 @@ createServer((req, res) => {
     res.writeHead(error.status ?? 500, { 'content-type': 'application/json' })
       .end(JSON.stringify({ error: { code: error.code ?? 'server', message: error instanceof Refused ? error.message : 'Something broke in the mock.' } }));
   });
-}).listen(PORT, '127.0.0.1', () => console.log(`Dashboard on http://localhost:${PORT} (sign in with "demo" or "new")`));
+}).listen(PORT, '127.0.0.1', () => console.log(`Dashboard on http://localhost:${PORT}`));

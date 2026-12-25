@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-/** The command line. Everything here goes through the HTTP API, except running the server and managing its users. */
+/** The command line. Everything here goes through the HTTP API, except running the server. */
 import { createWriteStream } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -20,7 +20,7 @@ On this computer
 
 Agents
   connect <platform> [--space <name>] [--project] [--dry-run]
-  connect <platform> --url <server>                       with a key made in its dashboard
+  connect <platform> --url <server>                       with a key from that server
   disconnect <platform> [--project] [--dry-run]
   platforms                                               what can be connected
 
@@ -34,7 +34,6 @@ Your memory
 A server elsewhere
   login <url>               use that server from this computer
   serve                     run in the foreground, configured by environment variables
-  user add <name> | list | new-key <id> | remove <id>     on the server itself
 
 Models: anthropic/<model>, openai/<model>, or "command:claude -p --model haiku" to use a signed-in CLI.
 Without a model, everything works except distilling. Documentation: docs/ in the repository.`;
@@ -60,7 +59,7 @@ async function main(): Promise<void> {
     args: rest, allowPositionals: true,
     options: {
       port: { type: 'string' }, llm: { type: 'string' }, embed: { type: 'string' }, rerank: { type: 'string' }, space: { type: 'string' }, url: { type: 'string' }, read: { type: 'string' }, from: { type: 'string' },
-      project: { type: 'boolean' }, 'dry-run': { type: 'boolean' }, markdown: { type: 'boolean' }, yes: { type: 'boolean' }, help: { type: 'boolean', short: 'h' },
+      project: { type: 'boolean' }, 'dry-run': { type: 'boolean' }, markdown: { type: 'boolean' }, help: { type: 'boolean', short: 'h' },
     },
   });
   if (flags.help) return void console.log(HELP);
@@ -72,9 +71,13 @@ async function main(): Promise<void> {
 
     case 'serve': {
       const { runServer, settingsFromEnv } = await import('./server/main.js');
-      const settings = settingsFromEnv(env, { database: local.dataDir(env), models: local.modelsDir(env) });
-      const embedded = settings.database === local.dataDir(env);
-      return runServer(settings, async (service) => { if (embedded) await local.ownerReady(env, settings.port, service.accounts); });
+      let key: string | undefined;
+      const settings = settingsFromEnv(env, { database: local.dataDir(env), models: local.modelsDir(env), ownerKey: () => key = local.ownerKey(env) });
+      return runServer(settings, () => {
+        if (!key) return;
+        console.error(`Open ${settings.origin} and sign in with this key: ${key}`);
+        if (settings.database === local.dataDir(env)) local.useThis(env, settings.port);
+      });
     }
 
     case 'start': {
@@ -98,6 +101,7 @@ async function main(): Promise<void> {
       const { backlog } = await import('./adapters/spool.js');
       for (const b of backlog(HOST_IDS, env)) console.log(`Waiting    ${b.platform}: ${b.turns} ${b.turns === 1 ? 'turn' : 'turns'} not sent yet${up && b.turns > 5 ? `; if this does not shrink, run "agent-memory connect ${b.platform}" again` : ''}`);
       if (!up) { process.exitCode = 1; return; }
+      if (!local.ownerKeyInUse(env)) return void console.log(`Stored     sign in at ${config.url} to see it`);
       const s = await (await client()).stats();
       console.log(`Stored     ${s.events} turns in ${s.sessions} conversations, ${s.facts.active} ${s.facts.active === 1 ? 'fact' : 'facts'}${s.facts.disputed ? `, ${s.facts.disputed} to settle in the dashboard` : ''}`);
       for (const p of s.platforms) console.log(`           ${p.platform}: ${p.events} turns, last ${p.lastAt.slice(0, 16).replace('T', ' ')} UTC`);
@@ -111,7 +115,8 @@ async function main(): Promise<void> {
       const config = local.readConfig(env);
       if (!config.url) throw new Error('Not set up. Run "agent-memory start" first.');
       // The key goes on the terminal, never into the address, where history and logs would keep it.
-      console.log(`${config.url}\nSign in with this key: ${config.ownerKey ?? '(the owner key of that server)'}`);
+      const key = local.ownerKeyInUse(env);
+      console.log(key ? `${config.url}\nSign in with this key: ${key}` : config.url);
       const opener = process.platform === 'darwin' ? ['open'] : process.platform === 'win32' ? ['cmd', '/c', 'start', ''] : ['xdg-open'];
       spawn(opener[0]!, [...opener.slice(1), config.url], { stdio: 'ignore', detached: true }).on('error', () => {}).unref();
       return;
@@ -131,39 +136,45 @@ async function main(): Promise<void> {
       const { hostFor } = await import('./adapters/hosts/index.js');
       const platform = need(args[0], 'Which platform? See "agent-memory platforms".');
       const config = local.readConfig(env);
+      const { MemoryClient } = await import('./client/index.js');
+      const where = { scope: flags.project ? 'project' as const : 'user' as const, dryRun: flags['dry-run'] };
       if (flags.url) {
-        // A connection made in the dashboard: this computer gets its key and never sees the owner key.
+        // This computer gets the key of one agent, and never sees what signs the user in.
         const url = new URL(flags.url).origin;
         if (config.url && config.url !== url) throw new Error(`This computer uses ${config.url}. Run "agent-memory login ${url}" to change that.`);
-        const token = (env.AGENT_MEMORY_TOKEN || await ask('Key for this connection: ')).trim();
-        const { MemoryClient } = await import('./client/index.js');
-        const { channel } = await new MemoryClient({ url, token }).me();
-        // Hooks send whole turns, which the server takes from no other kind of key. It would refuse each one, and nobody would see it.
-        if (hostFor(platform) && (channel ?? 'hook') !== 'hook') throw new Error(`This is not a key for ${hostFor(platform)!.name}. Choose ${hostFor(platform)!.name} when you add the connection in the dashboard, and use the key it shows.`);
-        return report(connect(platform, { scope: flags.project ? 'project' : 'user', dryRun: flags['dry-run'], url, token }), flags['dry-run']);
+        if (flags.space || flags.read) throw new Error('An agent cannot choose its own spaces. Connect it, then set them in the dashboard of that server.');
+        const token = (env.AGENT_MEMORY_TOKEN || await ask('Key for this agent: ')).trim();
+        const me = await new MemoryClient({ url, token, platform }).me();
+        if (hostFor(platform)) {
+          // Hooks send whole turns, which the server takes only with a key. It would refuse each one, and nobody would see it.
+          if (me.channel !== 'hook' || !me.scopes.includes('write')) throw new Error(`This cannot save what you do in ${hostFor(platform)!.name}. Make a key that may read and change memory, on the page that the dashboard links under Connections.`);
+          if (me.platform !== platform) throw new Error(`This key is in use for ${me.platform}. Give each agent a key of its own, so that you can tell apart what they wrote.`);
+        }
+        return report(connect(platform, { ...where, url, token }), flags['dry-run']);
       }
       if (!config.url) throw new Error('Run "agent-memory start" first, or "agent-memory login <url>".');
-      const where = { scope: flags.project ? 'project' as const : 'user' as const, dryRun: flags['dry-run'] };
-      // Check the platform's files before creating anything on the server.
-      const known = config.connections?.[platform]?.token;
-      connect(platform, { ...where, url: config.url, token: known ?? 'planned', dryRun: true });
-      let token = known;
-      if (hostFor(platform) && !flags['dry-run']) {
-        const c = await client();
-        const works = token && await new (await import('./client/index.js')).MemoryClient({ url: config.url, token }).brief().then(() => true, (e: { status?: number }) => { if (e.status === 401) return false; throw e; });
-        if (!works) token = (await c.createClient({ name: connect(platform, { url: config.url, token: 'x', dryRun: true }).name, platform, writeSpace: flags.space ?? 'personal', readSpaces: flags.read?.split(',') })).token;
-        else if (flags.space || flags.read) console.log('Already connected, so --space and --read were not applied. Change them in the dashboard, or disconnect first.');
+      // Check the platform's files before asking the server for anything.
+      const planned = connect(platform, { ...where, url: config.url, token: config.connections?.[platform]?.token ?? 'planned', dryRun: true });
+      if (flags['dry-run']) return report(planned, true);
+      const c = await client();
+      const token = need((await c.connecting()).key, 'This server gives each agent a key of its own. Use --url.');
+      if (!hostFor(platform)) {
+        report(planned);
+        return void console.log(`\nThis server is yours alone, so an app cannot sign in to it. One that takes a key instead gets this one, as a bearer token:\n${token}\nFor apps that insist on signing in, run the server with Agent Access (docs/self-hosting.md).`);
       }
-      return report(connect(platform, { ...where, url: config.url, token: token ?? 'planned' }), flags['dry-run']);
+      const result = connect(platform, { ...where, url: config.url, token });
+      const { clientId } = await new MemoryClient({ url: config.url, token, platform }).me();
+      const known = (await c.clients()).find((x) => x.id === clientId)!;
+      const readSpaces = flags.read?.split(',') ?? (flags.space ? [flags.space] : undefined);
+      await c.updateClient(clientId, { ...(known.name === platform && { name: result.name }), writeSpace: flags.space, readSpaces });
+      return report(result);
     }
     case 'disconnect': {
       const { disconnect } = await import('./adapters/connect.js');
       const platform = need(args[0], 'Which platform?');
-      const token = local.readConfig(env).connections?.[platform]?.token;
-      const result = disconnect(platform, { scope: flags.project ? 'project' : 'user', dryRun: flags['dry-run'] });
-      const gone = !flags['dry-run'] && token && !local.readConfig(env).connections?.[platform];
-      if (gone) await revoke(token).catch(() => console.log('The server was not reachable, so the token still works. Revoke it in the dashboard.'));
-      return report(result, flags['dry-run']);
+      report(disconnect(platform, { scope: flags.project ? 'project' : 'user', dryRun: flags['dry-run'] }), flags['dry-run']);
+      if (!local.ownerKeyInUse(env)) console.log('Its key still works. To end it, remove the agent on the page that the dashboard links under Connections.');
+      return;
     }
 
     case 'recall': {
@@ -203,11 +214,9 @@ async function main(): Promise<void> {
       return;
     }
     case 'export': {
-      const config = local.readConfig(env);
-      const response = await fetch(`${need(config.url, 'Not set up.')}/v1/export?format=${flags.markdown ? 'markdown' : 'jsonl'}`, { headers: { authorization: `Bearer ${ownerKey(config)}` }, redirect: 'error' });
-      if (!response.ok) throw new Error(`The server answered ${response.status}.`);
+      const response = await (await client(600_000)).exportStream(flags.markdown ? 'markdown' : 'jsonl');
       const out = args[0] ? createWriteStream(args[0], { mode: 0o600 }) : Writable.toWeb(process.stdout);
-      await response.body!.pipeTo(out instanceof Writable ? Writable.toWeb(out) as WritableStream<Uint8Array> : out as WritableStream<Uint8Array>);
+      await response.pipeTo(out instanceof Writable ? Writable.toWeb(out) as WritableStream<Uint8Array> : out as WritableStream<Uint8Array>);
       if (args[0]) console.log(`Written to ${args[0]}.`);
       return;
     }
@@ -215,54 +224,26 @@ async function main(): Promise<void> {
     case 'login': {
       const url = new URL(need(args[0], 'Which server? For example: agent-memory login https://memory.example.com')).origin;
       if (!(await local.healthy(url, 10_000))) throw new Error(`No memory server answers at ${url}.`);
-      const key = (env.AGENT_MEMORY_OWNER_KEY || await ask('Owner key: ')).trim();
-      const { MemoryClient } = await import('./client/index.js');
-      await new MemoryClient({ url, token: key }).stats();
-      const { connections, ...config } = local.readConfig(env);
+      // A server that one person has to themselves asks for its key. Any other sends people to where they sign in.
+      const { status } = await fetch(`${url}/access/signin`, { redirect: 'manual', signal: AbortSignal.timeout(10_000) });
+      const key = status === 200 ? (env.AGENT_MEMORY_OWNER_KEY || await ask('Owner key: ')).trim() : undefined;
+      if (key) await (await import('./client/index.js')).signIn({ url, ownerKey: key });
+      const { connections, ownerKey: _, ...config } = local.readConfig(env);
       // Tokens belong to the server that issued them.
-      local.saveConfig(env, { ...config, url, ownerKey: key, ...(config.url === url && { connections }) });
-      console.log(`This computer now uses ${url}.${config.url !== url && Object.keys(connections ?? {}).length ? ` Connect your agents again: ${Object.keys(connections!).map((p) => `agent-memory connect ${p}`).join('; ')}` : ''}`);
+      local.saveConfig(env, { ...config, url, ...(key && { ownerKey: key }), ...(config.url === url && { connections }) });
+      console.log(`This computer now uses ${url}.${config.url !== url && Object.keys(connections ?? {}).length ? ` Connect your agents again: ${Object.keys(connections!).join(', ')}.` : ''}`);
+      if (!key) console.log(`Everyone signs in to it, so each agent needs a key from there: agent-memory connect <platform> --url ${url}`);
       return;
     }
 
-    case 'user': {
-      const { settingsFromEnv } = await import('./server/main.js');
-      const { Service } = await import('./core/service.js');
-      const { database } = settingsFromEnv(env, { database: local.dataDir(env), models: local.modelsDir(env) });
-      if (database === local.dataDir(env)) throw new Error('Users are managed on a server with its own Postgres. Set AGENT_MEMORY_DATABASE_URL.');
-      const service = await Service.open({ database });
-      try {
-        const [action, ...more] = args;
-        const { accounts } = service;
-        if (action === 'add') {
-          const { userId, ownerKey: key } = await accounts.createUser({ name: need(more.join(' '), 'What is their name?') });
-          console.log(`User ${userId}\nOwner key, shown only now: ${key}`);
-        } else if (action === 'list') for (const u of await accounts.listUsers()) console.log(`${u.id}  ${u.name}`);
-        else if (action === 'new-key') console.log(`Owner key, shown only now: ${await accounts.replaceOwnerKey(need(more[0], 'Which user id?'))}`);
-        else if (action === 'remove') {
-          const user = (await accounts.listUsers()).find((u) => u.id === more[0]);
-          if (!user) throw new Error('No such user id. See "agent-memory user list".');
-          if (!flags.yes) throw new Error(`This erases everything stored for ${user.name}, for good. Repeat with --yes.`);
-          await accounts.deleteUser(user.id);
-          console.log('Removed.');
-        } else throw new Error('Use: user add <name> | list | new-key <id> | remove <id>');
-      } finally { await service.close(); }
-      return;
-    }
     default: throw new Error(`Unknown command "${command}". See "agent-memory help".`);
   }
 
+  /** Acts as the user, with the owner key. */
   async function client(timeoutMs?: number) {
-    const { MemoryClient } = await import('./client/index.js');
-    const config = local.readConfig(env);
-    return new MemoryClient({ url: need(config.url, 'Not set up. Run "agent-memory start", or "agent-memory login <url>".'), token: ownerKey(config), timeoutMs });
-  }
-  /** End the token this computer used, found by what it can say about itself. */
-  async function revoke(token: string): Promise<void> {
-    const { MemoryClient } = await import('./client/index.js');
-    const config = local.readConfig(env);
-    const me = await fetch(`${config.url}/v1/me`, { headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(5000) }).then((r) => (r.ok ? r.json() as Promise<{ clientId: string }> : null));
-    if (me) await new MemoryClient({ url: config.url!, token: ownerKey(config) }).revokeClient(me.clientId);
+    const url = need(local.readConfig(env).url, 'Not set up. Run "agent-memory start", or "agent-memory login <url>".');
+    const ownerKey = need(local.ownerKeyInUse(env), `This needs you in person, and you sign in to ${url} in the browser. Use the dashboard there.`);
+    return (await import('./client/index.js')).signIn({ url, ownerKey, timeoutMs });
   }
 }
 
@@ -270,7 +251,6 @@ function need<T>(value: T | undefined, message: string): T & {} {
   if (value === undefined || value === null || value === '') throw new Error(message);
   return value;
 }
-const ownerKey = (config: { ownerKey?: string }): string => need(env.AGENT_MEMORY_OWNER_KEY || config.ownerKey, 'No owner key here. Run "agent-memory login <url>".');
 
 /** Reads a secret without showing it. */
 async function ask(prompt: string): Promise<string> {

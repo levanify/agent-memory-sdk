@@ -4,7 +4,7 @@
  * MCP: https://github.com/google-gemini/gemini-cli/blob/main/docs/tools/mcp-server.md
  */
 import { join } from 'node:path';
-import { additionalContext, bearer, isOwnTool, mcpServer, mcpUrl, nestedHooks, str, type Host } from './types.js';
+import { additionalContext, headersOf, isOwnTool, mcpServer, mcpUrl, nestedHooks, str, type Host } from './types.js';
 
 export const geminiCli: Host = {
   id: 'gemini-cli',
@@ -27,7 +27,7 @@ export const geminiCli: Host = {
     const settings = join(c.root, '.gemini/settings.json');
     return [
       ...nestedHooks(this, settings, 5000, c.command), // Milliseconds here.
-      ...mcpServer(c, settings, { httpUrl: mcpUrl(c.url), headers: bearer(c.token) }),
+      ...mcpServer(c, settings, { httpUrl: mcpUrl(c.url), headers: headersOf(c) }),
     ];
   },
   next: ['Start a new Gemini CLI session. /mcp shows the agent-memory server.'],

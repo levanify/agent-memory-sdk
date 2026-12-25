@@ -227,7 +227,7 @@ export function toSpaceName(text) {
 
 /** Every space a connection writes to or reads. The API has no list of spaces, so this is where they come from. */
 export function spacesOf(clients) {
-  const names = new Set(clients.filter((c) => !c.revokedAt).flatMap((c) => [c.writeSpace, ...c.readSpaces]));
+  const names = new Set(clients.flatMap((c) => [c.writeSpace, ...c.readSpaces]));
   return [...names].filter(Boolean).sort((a, b) => (b === 'personal') - (a === 'personal') || a.localeCompare(b));
 }
 

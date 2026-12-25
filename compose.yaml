@@ -1,6 +1,5 @@
 # The whole service on one machine. Put a proxy with TLS in front of it before others can reach it.
-#   POSTGRES_PASSWORD=$(openssl rand -hex 24) docker compose up -d     (keep the password, in .env for example)
-#   docker compose exec server agent-memory user add "Your name"
+# It starts once .env says who may use it: see docs/self-hosting.md.
 services:
   server:
     build: .

@@ -4,7 +4,7 @@
  * MCP: https://learn.chatgpt.com/docs/extend/mcp
  */
 import { join } from 'node:path';
-import { additionalContext, bearer, inHome, isOwnTool, mcpUrl, nestedHooks, obj, SERVER, str, textOf, type Host } from './types.js';
+import { additionalContext, headersOf, inHome, isOwnTool, mcpUrl, nestedHooks, obj, SERVER, str, textOf, type Host } from './types.js';
 
 export const codex: Host = {
   id: 'codex',
@@ -44,7 +44,7 @@ export const codex: Host = {
     const quoted = (s: string) => JSON.stringify(s); // Also a valid TOML string.
     return [...hooks, {
       kind: 'toml', file: join(dir, 'config.toml'), table: `mcp_servers.${SERVER}`, secret: true,
-      text: `[mcp_servers.${SERVER}]\nurl = ${quoted(mcpUrl(c.url))}\nhttp_headers = { Authorization = ${quoted(bearer(c.token).Authorization)} }`,
+      text: `[mcp_servers.${SERVER}]\nurl = ${quoted(mcpUrl(c.url))}\nhttp_headers = { ${Object.entries(headersOf(c)).map(([k, v]) => `${k} = ${quoted(v)}`).join(', ')} }`,
     }];
   },
   next: ['Open Codex, type /hooks, and trust the four agent-memory hooks. Codex skips them until you do, and asks again if they change.'],

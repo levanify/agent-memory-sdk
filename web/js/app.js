@@ -1,9 +1,8 @@
 // Shell: decides between sign-in and the signed-in frame, and swaps views as the hash changes.
-import { api, session } from './api.js';
+import { api, chosen, session } from './api.js';
 import { h, fill } from './dom.js';
 import { buildRoute, parseRoute } from './logic.js';
-import { problem, skeleton } from './ui.js';
-import { signIn } from './views/sign-in.js';
+import { problem, select, skeleton } from './ui.js';
 import { memory } from './views/memory.js';
 import { timeline } from './views/timeline.js';
 import { ask } from './views/ask.js';
@@ -24,23 +23,45 @@ let visit = 0;
 
 const signedIn = () => main !== null;
 
-function showSignIn() {
+/** Waits for a click, so that signing out is not followed by signing in. The way back keeps the page they were on. */
+function showDoor() {
   main = null;
   visit += 1;
   document.querySelectorAll('dialog').forEach((d) => d.close());
   document.title = 'Sign in, Agent memory';
-  fill(app, signIn(showFrame));
-  app.querySelector('input').focus();
+  const door = h('a', { class: 'button primary', href: '/access/signin', onclick: () => {
+    door.href = `/access/signin?return=${encodeURIComponent(location.pathname + location.search + location.hash)}`;
+  } }, 'Sign in');
+  fill(app, h('main', { class: 'alone' },
+    h('h1', null, 'Agent memory'),
+    h('p', { class: 'lede' }, 'See what your AI agents remember about you. Correct it, or erase it.'),
+    h('p', null, door)));
+  door.focus();
 }
 
-function showFrame() {
+const CHOICE = 'agent-memory organization';
+
+/** Somebody has a memory of their own and one in each organization. Agents reach only the one they were allowed in. */
+function memoryChoice({ organization, organizations }) {
+  return organizations?.length > 0 && h('label', { class: 'whose' }, h('span', { class: 'sr' }, 'Whose memory'),
+    select('whose', [['', 'Only me'], ...organizations.map((o) => [o.id, o.name])], organization ?? '', {
+      onchange: (e) => {
+        localStorage.setItem(CHOICE, e.target.value);
+        // Everything on the page is about the other one, so it starts anew.
+        location.assign(location.pathname);
+      },
+    }));
+}
+
+function showFrame(me) {
   main = h('main', { id: 'main', tabindex: '-1' });
   fill(app,
     h('a', { class: 'skip', href: '#main', onclick: (e) => { e.preventDefault(); main.focus(); } }, 'Skip to content'),
     h('header', { class: 'top' },
       h('a', { class: 'brand', href: '#/memory' }, 'Agent memory'),
       h('nav', { 'aria-label': 'Main' },
-        Object.entries(VIEWS).map(([view, { title }]) => h('a', { href: buildRoute(view), 'data-view': view }, title)))),
+        Object.entries(VIEWS).map(([view, { title }]) => h('a', { href: buildRoute(view), 'data-view': view }, title))),
+      memoryChoice(me)),
     main);
   showView(false);
 }
@@ -67,17 +88,20 @@ async function showView(moveFocus = true) {
   if (mine === visit && moveFocus) page.querySelector('h1')?.focus({ preventScroll: true });
 }
 
-session.onSignedOut = showSignIn;
+session.onSignedOut = showDoor;
 addEventListener('hashchange', () => showView());
 
 async function start() {
+  chosen.organization = localStorage.getItem(CHOICE) || null;
   try {
-    const me = await api.me();
-    if (me.role === 'owner') showFrame();
-    else showSignIn();
+    showFrame(await api.me());
   } catch (error) {
-    if (error.code === 'unauthorized') showSignIn();
-    else fill(app, h('main', { class: 'alone' }, h('h1', null, 'Agent memory'), problem(error, start)));
+    if (error.code === 'unauthorized') showDoor();
+    else if (error.code === 'not_found' && chosen.organization) {
+      // They left that organization, or somebody else uses this browser now.
+      localStorage.removeItem(CHOICE);
+      await start();
+    } else fill(app, h('main', { class: 'alone' }, h('h1', null, 'Agent memory'), problem(error, start)));
   }
 }
 start();

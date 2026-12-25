@@ -3,7 +3,7 @@
  * and `conversation`, which adds memory to any loop in one call. No runtime dependencies.
  */
 import type {
-  BriefQuery, BriefResult, Client, ClientChange, ClientInput, ErasureReceipt, EventInput, EventRecord, Fact, FactChange, FactInput, FactsQuery,
+  BriefQuery, BriefResult, Client, ClientChange, Connecting, ErasureReceipt, EventInput, EventRecord, Fact, FactChange, FactInput, FactsQuery,
   ImportInput, ImportResult, IngestResult, Item, Me, PageQuery, RecallQuery, RecallResult, SessionsQuery, SessionSummary, Stats,
 } from '../types.js';
 
@@ -11,7 +11,14 @@ export type * from '../types.js';
 
 export interface MemoryClientOptions {
   url: string;
-  token: string;
+  /** Key of an agent. */
+  token?: string;
+  /** What the agent is, such as "codex". It counts the first time the agent comes. */
+  platform?: string;
+  /** Instead of a token: the cookie of somebody who signed in, for what only the user may do. See `signIn`. */
+  session?: string;
+  /** With a session: the organization whose memory this is about. Without it, the person's own. */
+  organization?: string;
   fetch?: typeof fetch;
   /** Per request. */
   timeoutMs?: number;
@@ -25,6 +32,17 @@ export class MemoryHttpError extends Error {
   }
 }
 
+/** For a server that one person has to themselves: signs in with the owner key and gives a client that acts as them. */
+export async function signIn({ ownerKey, ...options }: { ownerKey: string } & Omit<MemoryClientOptions, 'token' | 'platform' | 'session'>): Promise<MemoryClient> {
+  const { origin } = new URL(options.url);
+  const response = await (options.fetch ?? fetch)(`${origin}/access/signin`, {
+    method: 'POST', headers: { origin }, body: new URLSearchParams({ key: ownerKey, return: '/' }), redirect: 'manual', signal: AbortSignal.timeout(options.timeoutMs ?? 10_000),
+  });
+  const session = response.headers.get('set-cookie')?.split(';')[0];
+  if (response.status === 303 && session) return new MemoryClient({ ...options, session });
+  throw new MemoryHttpError(response.status, 'unauthorized', response.status === 404 ? 'This server takes no owner key, because people sign in to it with Agent Access.' : 'The server did not take that owner key.');
+}
+
 type Query = Record<string, string | number | boolean | undefined>;
 
 export class MemoryClient {
@@ -33,7 +51,7 @@ export class MemoryClient {
     this.base = options.url.replace(/\/+$/, '');
   }
 
-  // What any connection may do.
+  // What an agent may do, as far as the user allowed it.
 
   me(): Promise<Me> { return this.json('GET', '/v1/me'); }
   /** Store finished turns. Sending a turn again with the same session and turn id is safe. */
@@ -63,7 +81,7 @@ export class MemoryClient {
     return (await this.json<{ events: EventRecord[] }>('GET', `/v1/sessions/events${search({ platform, session, ...page })}`)).events;
   }
 
-  // What only the user may do, with an owner token.
+  // What only the user may do, with a session.
 
   async updateFact(id: string, change: FactChange): Promise<Fact> {
     return (await this.json<{ fact: Fact }>('PATCH', `/v1/facts/${seg(id)}`, change)).fact;
@@ -72,15 +90,16 @@ export class MemoryClient {
   eraseEvent(id: string): Promise<ErasureReceipt> { return this.json('DELETE', `/v1/events/${seg(id)}`); }
   eraseSession(platform: string, session: string): Promise<ErasureReceipt> { return this.json('DELETE', `/v1/sessions${search({ platform, session })}`); }
   async clients(): Promise<Client[]> { return (await this.json<{ clients: Client[] }>('GET', '/v1/clients')).clients; }
-  /** The token is shown this once. */
-  createClient(input: ClientInput): Promise<{ client: Client; token: string }> { return this.json('POST', '/v1/clients', input); }
   async updateClient(id: string, change: ClientChange): Promise<Client> {
     return (await this.json<{ client: Client }>('PATCH', `/v1/clients/${seg(id)}`, change)).client;
   }
-  async revokeClient(id: string): Promise<Client> { return (await this.json<{ client: Client }>('DELETE', `/v1/clients/${seg(id)}`)).client; }
+  /** The address, page and key it takes to connect an agent. */
+  connecting(): Promise<Connecting> { return this.json('GET', '/v1/connecting'); }
   stats(): Promise<Stats> { return this.json('GET', '/v1/stats'); }
   consolidate(): Promise<{ events: number; facts: number }> { return this.json('POST', '/v1/consolidate'); }
   async export(format: 'jsonl' | 'markdown' = 'jsonl'): Promise<string> { return (await this.send('GET', `/v1/export${search({ format })}`)).text(); }
+  /** The same, for a memory that may not fit in this one. */
+  async exportStream(format: 'jsonl' | 'markdown' = 'jsonl'): Promise<ReadableStream<Uint8Array>> { return (await this.send('GET', `/v1/export${search({ format })}`)).body!; }
   import(data: ImportInput): Promise<ImportResult> {
     return this.json('POST', '/v1/import', data);
   }
@@ -90,9 +109,16 @@ export class MemoryClient {
   }
 
   private async send(method: string, path: string, body?: unknown): Promise<Response> {
-    const response = await (this.options.fetch ?? fetch)(this.base + path, {
+    const { token, platform, session, organization } = this.options;
+    const url = new URL(this.base + path);
+    if (organization) url.searchParams.set('organization', organization);
+    const response = await (this.options.fetch ?? fetch)(url.href, {
       method,
-      headers: { authorization: `Bearer ${this.options.token}`, ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
+      headers: {
+        ...(token && { authorization: `Bearer ${token}` }), ...(platform && { 'agent-memory-platform': platform }),
+        // A server takes a cookie only from its own pages, and this stands in for one.
+        ...(session && { cookie: session, origin: url.origin }), ...(body === undefined ? {} : { 'content-type': 'application/json' }),
+      },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       signal: AbortSignal.timeout(this.options.timeoutMs ?? 10_000),
       // The token must not follow a redirect to somewhere else.

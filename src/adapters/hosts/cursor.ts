@@ -5,7 +5,7 @@
  * MCP: https://cursor.com/docs/mcp
  */
 import { join } from 'node:path';
-import { bearer, mcpServer, mcpUrl, str, type Host } from './types.js';
+import { headersOf, mcpServer, mcpUrl, str, type Host } from './types.js';
 
 export const cursor: Host = {
   id: 'cursor',
@@ -36,7 +36,7 @@ export const cursor: Host = {
       ...this.hooks.map(({ on, event, matcher }) => ({
         kind: 'item' as const, file, path: ['hooks', on], value: { command: c.command(event), ...(matcher ? { matcher } : {}), timeout: 5 },
       })),
-      ...mcpServer(c, join(dir, 'mcp.json'), { url: mcpUrl(c.url), headers: bearer(c.token) }),
+      ...mcpServer(c, join(dir, 'mcp.json'), { url: mcpUrl(c.url), headers: headersOf(c) }),
     ];
   },
   next: [

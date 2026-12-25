@@ -1,6 +1,7 @@
 /** LongMemEval-S as turns that the memory can take in. */
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import { justMe } from '@agent-access/client';
 
 export interface Question {
   question_id: string; question_type: string; question: string; answer: string | number; question_date: string;
@@ -8,6 +9,9 @@ export interface Question {
   haystack_sessions: { role: 'user' | 'assistant'; content: string; /** The answer rests on this message. */ has_answer?: boolean }[][];
 }
 export interface Turn { session: string; turn: string; user: string; assistant: string; at: string }
+
+/** Every question is a person of its own, and none of them signs in. */
+export const nobody = justMe({ ownerKey: 'nobody signs in here', project: 'evals', origin: 'http://localhost', resource: 'http://localhost/mcp', scopes: [] });
 
 /** The 470 questions that have an answer. */
 export const load = (file: string): Question[] => (JSON.parse(readFileSync(file, 'utf8')) as Question[]).filter((q) => !q.question_id.endsWith('_abs'));

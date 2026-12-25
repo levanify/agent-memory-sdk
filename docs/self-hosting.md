@@ -10,15 +10,19 @@ You run one container and one Postgres 16 or later with the [`vector`](https://g
 git clone https://github.com/levanify/agent-memory-sdk && cd agent-memory-sdk
 ```
 
-```bash
-echo "POSTGRES_PASSWORD=$(openssl rand -hex 24)" > .env && docker compose up -d
-```
+Write a password for the database into `.env`, and who may use the server, which the next part explains. For yourself alone:
 
 ```bash
-docker compose exec server agent-memory user add "Your name"
+printf 'POSTGRES_PASSWORD=%s\nOWNER_KEY=%s\n' "$(openssl rand -hex 24)" "$(openssl rand -hex 24)" > .env && docker compose up -d
 ```
 
-The last command prints the owner key once. Put a proxy with TLS in front (Caddy, nginx, a cloud load balancer) and set `AGENT_MEMORY_ORIGIN` in `.env` to the public address. Then, on each computer:
+Put a proxy with TLS in front (Caddy, nginx, a cloud load balancer) and set `AGENT_MEMORY_ORIGIN` in `.env` to the public address.
+
+## Who may use it
+
+Choose exactly one. Without any, the server starts only for your own computer: at an address that nobody else can reach, with a key it makes for you and prints.
+
+**You alone.** Set `OWNER_KEY` to a long random text, and sign in with it. On each of your computers:
 
 ```bash
 agent-memory login https://memory.example.com
@@ -28,7 +32,24 @@ agent-memory login https://memory.example.com
 agent-memory connect claude-code
 ```
 
-Someone who should not hold the owner key on a computer can create a connection in the dashboard and run `agent-memory connect codex --url https://memory.example.com` there. It asks for that connection's key.
+A computer that should not hold the owner key gets only the key for agents, which the dashboard shows: `agent-memory connect codex --url https://memory.example.com` asks for it. All your agents share that one key. Apps that insist on signing in, such as ChatGPT and Claude, cannot use such a server.
+
+**Several people, or chat apps.** Run [Agent Access](https://github.com/levanify/agent-access-sdk), [connect this server to it](../README.md#set-up-agent-access), and set the three values it gives you:
+
+| Variable | |
+|---|---|
+| `AGENT_ACCESS_URL` | Where Agent Access runs. |
+| `AGENT_ACCESS_ID`, `AGENT_ACCESS_SECRET` | What it knows this server by. |
+
+People sign in there, with whatever it offers, and allow their agents there. An agent on a computer gets a key from its page of agents: `agent-memory connect codex --url https://memory.example.com` asks for it. A chat app only needs the address `https://memory.example.com/mcp`, and sends its person to sign in. Either is allowed for one organization or for "only me", to read or also to change, until its person takes that away.
+
+Everyone has a memory of their own and one more in each organization they are in, and chooses between them at the top of the dashboard. They are never mixed, and never shared, not even with an admin of the organization. Somebody who leaves an organization no longer gets to what they kept there. It stays in the database, and is there again if they return.
+
+**The accounts of an app you already have.** Set `HOST_APP_URL` and `HOST_APP_SECRET`. The documentation of Agent Access says what your app has to answer.
+
+### Credits
+
+Where Agent Access counts credits for organizations, distilling uses them. The most a call can cost is held before the model runs, and what it used is taken afterwards from the person whose memory it is. `AGENT_MEMORY_CREDITS` says how many credits a million tokens cost, in and out. The default is `100/500`: with a credit worth one cent, that is what Claude Haiku costs. When the credits are used up the turns wait, and searching goes on. Memories that belong to no organization use no credits; `AGENT_MEMORY_MONTHLY_TOKENS` limits those too.
 
 ## On a cloud
 
@@ -57,7 +78,7 @@ We tested the container with Compose, and the database as an ordinary admin role
 | `OPENAI_BASE_URL`, `ANTHROPIC_BASE_URL` | A compatible server of your own, such as Ollama, vLLM or a gateway. `OPENAI_EMBED_BASE_URL` and `OPENAI_EMBED_API_KEY` override it for embeddings. |
 | `AGENT_MEMORY_MONTHLY_TOKENS` | Distilling limit per person per month. Default 5,000,000; `none` for no limit. |
 | `AGENT_MEMORY_DB_POOL` | Database connections per container. Default 10. |
-| `AGENT_MEMORY_ADDRESS_HEADER` | Header in which your proxy gives the caller's address, for rate limits. The last address in it is used, so your proxy must add it itself. |
+| `AGENT_MEMORY_CREDITS` | Credits for a million tokens of distilling, in and out. Default `100/500`. |
 
 ### On your own computer
 
@@ -68,7 +89,7 @@ We tested the container with Compose, and the database as an ordinary admin role
 | `AGENT_MEMORY_HOME` | Folder for the database, config, queue and models. Default `~/.agent-memory`. |
 | `AGENT_MEMORY_DISABLE=1` | Hooks do nothing in this environment. |
 | `AGENT_MEMORY_URL`, `AGENT_MEMORY_TOKEN` | Server and key for the hooks, instead of the config file. Both or neither. |
-| `AGENT_MEMORY_OWNER_KEY` | The key for `agent-memory login`, instead of typing it. |
+| `AGENT_MEMORY_OWNER_KEY` | The owner key of the server this computer uses, instead of typing it at `agent-memory login`. |
 | `AGENT_MEMORY_TIMEOUT_MS` | How long a hook may take. Default 2500. |
 
 ## Better search with a local model
@@ -81,26 +102,18 @@ With `AGENT_MEMORY_RERANK=on`, or `agent-memory start --rerank on` on your own c
 - In a container, keep the folder in a volume, or every new container fetches it again.
 - The model knows English only.
 
-## Company sign-in
-
-By default people sign in with their owner key. With any OpenID Connect provider they can use their company account instead. Register the redirect address `<origin>/authorize/callback`.
-
-| Variable | |
-|---|---|
-| `AGENT_MEMORY_OIDC_ISSUER`, `AGENT_MEMORY_OIDC_CLIENT_ID`, `AGENT_MEMORY_OIDC_CLIENT_SECRET` | From your provider. |
-| `AGENT_MEMORY_OIDC_DOMAINS` | Only these email domains may sign in, separated by commas. |
-| `AGENT_MEMORY_OIDC_TRUST_EMAIL=1` | For providers that never mark addresses as verified, such as Entra ID. Use it only if your administrators assign the addresses. |
-| `AGENT_MEMORY_OIDC_LABEL` | Text on the button. |
-| `AGENT_MEMORY_OPEN_REGISTRATION=1` | Create an account at the first sign-in. Needs the domains above, or `AGENT_MEMORY_OIDC_ANYONE=1` to let in everyone the provider knows, which for Google is the whole world. |
-
-This sign-in is for connecting chat apps. The dashboard and the command line still use the owner key in this version.
-
 ## People, backups, upgrades
 
-`agent-memory user list`, `user new-key <id>` and `user remove <id> --yes` run inside the container. Removing a user removes everything they stored.
+People are added and removed in Agent Access. That puts what they stored here out of reach, and does not delete it. To delete all of it, take their id from Agent Access and run this in the database:
+
+```sql
+delete from users where person = 'usr_...';
+```
+
+With `and organization = 'org_...'` it is only what they kept there.
 
 Back up Postgres as usual. Something a person erased stays in old backups until they expire, so keep them no longer than you promise.
 
 To upgrade, start the new image. The first container to start migrates the tables and the others wait. An older image refuses to run on newer tables.
 
-A person can move between any two servers with `agent-memory export memory.jsonl` and `agent-memory import memory.jsonl`. Everything arrives as it was: dates, trust, history, links from facts to their turns, and the list of what was erased. What a muted connection wrote stays behind. Because trust is restored too, import only a file you exported yourself. Connections do not move; connect your agents again.
+A person can move between any two servers: export in the settings of the dashboard, and put the file back there on the other. With an owner key, `agent-memory export memory.jsonl` and `agent-memory import memory.jsonl` do the same. Everything arrives as it was: dates, trust, history, links from facts to their turns, and the list of what was erased. What a muted connection wrote stays behind. Because trust is restored too, import only a file you exported yourself. Connections do not move; connect your agents again.

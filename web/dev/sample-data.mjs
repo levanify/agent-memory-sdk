@@ -129,13 +129,12 @@ export const LEARNED = [
   ['Hall A has no water, and Hall C starts at 18 square metres', 'note', 'manus', 'spring-fair', 'work', 1, 'external', 'm1.0'],
 ];
 
-// [name, platform, channel, writes, reads, connected days ago, last used hours ago or null, extra]
+// [name, platform, writes, reads, connected days ago, last used hours ago or null]
 export const CLIENTS = [
-  ['Claude Code', 'claude-code', 'hook', 'work', ['work', 'personal'], 120, 1],
-  ['Codex', 'codex', 'hook', 'work', ['work'], 96, 26],
-  ['Antigravity', 'antigravity', 'hook', 'work', ['work'], 74, 50],
-  ['ChatGPT', 'chatgpt', 'mcp', 'personal', ['personal'], 88, 5],
-  ['Manus research', 'manus', 'mcp', 'work', ['work'], 40, 29, { muted: false }],
-  ['Grok Bot on my phone', 'grok-bot', 'mcp', 'personal', ['personal'], 61, 27],
-  ['Codex on the old laptop', 'codex', 'hook', 'work', ['work'], 200, 24 * 97, { revoked: 96 }],
+  ['Claude Code', 'claude-code', 'work', ['work', 'personal'], 120, 1],
+  ['Codex', 'codex', 'work', ['work'], 96, 26],
+  ['Antigravity', 'antigravity', 'work', ['work'], 74, 50],
+  ['ChatGPT', 'chatgpt', 'personal', ['personal'], 88, 5],
+  ['Manus research', 'manus', 'work', ['work'], 40, 29],
+  ['Grok Bot on my phone', 'grok-bot', 'personal', ['personal'], 61, 27],
 ];

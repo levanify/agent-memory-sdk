@@ -5,7 +5,7 @@
  * MCP: https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/add-mcp-servers
  */
 import { join } from 'node:path';
-import { bearer, inHome, mcpServer, mcpUrl, obj, SERVER, str, type Host } from './types.js';
+import { headersOf, inHome, mcpServer, mcpUrl, obj, SERVER, str, type Host } from './types.js';
 
 export const copilot: Host = {
   id: 'copilot',
@@ -49,7 +49,7 @@ export const copilot: Host = {
       ...this.hooks.map(({ on, event }) => ({
         kind: 'item' as const, file, path: ['hooks', on], value: { type: 'command', command: c.command(event), timeoutSec: 5 },
       })),
-      ...mcpServer(c, join(user, 'mcp-config.json'), { type: 'http', url: mcpUrl(c.url), headers: bearer(c.token), tools: ['*'] }),
+      ...mcpServer(c, join(user, 'mcp-config.json'), { type: 'http', url: mcpUrl(c.url), headers: headersOf(c), tools: ['*'] }),
     ];
   },
   next: ['Start a new Copilot CLI session. /mcp shows the agent-memory server.'],

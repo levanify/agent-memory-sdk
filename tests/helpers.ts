@@ -1,11 +1,30 @@
 import { randomBytes } from 'node:crypto';
+import type { People } from '@agent-access/client';
+import { pretendPeople, type Pretend } from '@agent-access/client/testing';
 import pg from 'pg';
 import type { Distiller, Embedder } from '../src/core/models.js';
 import { Service, type ServiceOptions } from '../src/core/service.js';
-import type { ClientInput } from '../src/types.js';
+import { callers, SCOPES } from '../src/server/callers.js';
+import type { Scope } from '../src/types.js';
+
+export const origin = 'http://localhost:7490';
+
+export interface Input { writeSpace?: string; readSpaces?: string[]; channel?: 'hook' | 'mcp'; scopes?: Scope[]; name?: string }
+
+/** Agent Access for a test, with keys that look like its keys next to the tokens of apps that signed in. */
+function peopleOf(pretend: Pretend, credits: People['credits']): People {
+  return {
+    ...pretend, credits,
+    agent: (request) => {
+      const headers = new Headers(request.headers);
+      headers.set('authorization', headers.get('authorization')?.replace('Bearer aak_', 'Bearer ') ?? '');
+      return pretend.agent(new Request(request.url, { headers }));
+    },
+  };
+}
 
 /** Runs on embedded Postgres, or on a real server when TEST_DATABASE_URL is set. Each call gets a database of its own. */
-export async function openTest(options: Partial<ServiceOptions> = {}) {
+export async function openTest({ credits = null, ...options }: Partial<ServiceOptions> & { credits?: People['credits'] } = {}) {
   const url = process.env.TEST_DATABASE_URL;
   let database = 'memory:';
   let drop = async () => {};
@@ -16,20 +35,37 @@ export async function openTest(options: Partial<ServiceOptions> = {}) {
     database = Object.assign(new URL(url), { pathname: `/${name}` }).href;
     drop = () => admin(`drop database ${name} with (force)`);
   }
-  const service = await Service.open({ ...options, database });
-  const person = async (name = 'Ada') => {
-    const { userId, ownerKey } = await service.accounts.createUser({ name });
-    const as = async (token: string) => service.memory((await service.accounts.principal(token))!);
-    return {
-      userId, ownerKey,
-      owner: await as(ownerKey),
-      connect: async (platform: string, input: Partial<ClientInput> = {}) => {
-        const { client, token } = await service.accounts.addClient(userId, { name: platform, platform, ...input });
-        return { client, token, memory: await as(token), again: () => as(token) };
-      },
+  /** Who there is: change it here, and the service sees it. */
+  const pretend = pretendPeople({ origin, resource: `${origin}/mcp`, scopes: SCOPES });
+  const people = peopleOf(pretend, credits);
+  const service = await Service.open({ people, ...options, database });
+  const caller = callers(people, service.connections);
+
+  const person = async (name = 'Ada', ...organizations: string[]) => {
+    const { id, cookie } = pretend.person(name, ...organizations);
+    /** What they have in one organization, or alone. */
+    const at = async (organization: string | null) => {
+      const { who } = (await caller.person(new Request(origin, { headers: { cookie } }), organization ?? undefined))!;
+      return {
+        userId: who.userId,
+        owner: service.memory(who),
+        connect: async (platform: string, { channel = 'hook', scopes, name: called = platform, writeSpace, readSpaces }: Input = {}) => {
+          const allowed = pretend.allow(id, { name: called, organization, scopes });
+          const token = channel === 'hook' ? `aak_${allowed}` : allowed;
+          const again = async () => {
+            const found = await caller.agent(new Request(origin, { headers: { authorization: `Bearer ${token}`, 'agent-memory-platform': platform } }));
+            if (found instanceof Response) throw new Error(`The agent was sent to sign in (${found.status}).`);
+            return found.who;
+          };
+          const { clientId } = await again();
+          const client = await service.connections.update(who.userId, clientId, { writeSpace, readSpaces: readSpaces ?? (writeSpace ? [writeSpace] : undefined) });
+          return { client, token, memory: service.memory(await again()), again: async () => service.memory(await again()) };
+        },
+      };
     };
+    return { id, cookie, at, ...await at(null) };
   };
-  return { service, person, close: async () => { await service.close(); await drop(); } };
+  return { service, people, pretend, person, close: async () => { await service.close(); await drop(); } };
 }
 
 export type Answered = { facts?: object[]; outdated?: object[]; said_again?: number[] };
