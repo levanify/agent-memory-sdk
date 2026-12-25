@@ -4,7 +4,7 @@
  * MCP: https://code.claude.com/docs/en/mcp
  */
 import { join } from 'node:path';
-import { additionalContext, bearer, inHome, isOwnTool, mcpServer, mcpUrl, nestedHooks, obj, str, textOf, type Host } from './types.js';
+import { additionalContext, headersOf, inHome, isOwnTool, mcpServer, mcpUrl, nestedHooks, obj, str, textOf, type Host } from './types.js';
 
 /**
  * Claude Code also submits prompts of its own: a subagent reporting back, a message from another
@@ -50,7 +50,7 @@ export const claudeCode: Host = {
     const settings = c.scope === 'user' ? join(inHome(c, 'CLAUDE_CONFIG_DIR', '.claude'), 'settings.json') : join(c.root, '.claude/settings.local.json');
     return [
       ...nestedHooks(this, settings, 5, c.command),
-      ...mcpServer(c, join(c.env.CLAUDE_CONFIG_DIR || c.root, '.claude.json'), { type: 'http', url: mcpUrl(c.url), headers: bearer(c.token) }),
+      ...mcpServer(c, join(c.env.CLAUDE_CONFIG_DIR || c.root, '.claude.json'), { type: 'http', url: mcpUrl(c.url), headers: headersOf(c) }),
     ];
   },
   next: ['Start a new Claude Code session. /hooks lists the hooks and /mcp shows the agent-memory server.'],

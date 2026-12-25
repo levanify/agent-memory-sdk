@@ -11,12 +11,14 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { FactKind, MAX_FACT_CHARS, TRUST } from '../types.js';
+import type { Connections } from './connections.js';
 import type { Db, Sql } from './db.js';
 import { heard, wordPrefix } from './access.js';
 import { closeFacts, factKey, insertFact, oneWriter, saidAgain, wasErased } from './facts.js';
 import { EVENT_COLUMNS, type EventRow } from './records.js';
-import { RejectedInput, UnusableAnswer, type Distiller, type Usage } from './models.js';
+import { RejectedInput, UnusableAnswer, type Completion, type Distiller, type Usage } from './models.js';
 import { clip, day, estimateTokens, words } from './text.js';
+import { mayOpen, type Directory, type Whose } from './whose.js';
 
 const BATCH_TOKENS = 12_000;
 const BATCH_TURNS = 60;
@@ -25,6 +27,11 @@ const LEASE_SECONDS = 300;
 const MAX_BATCHES = 50;
 /** So many failed calls without one that worked: it is the model or its settings, not the turns. */
 const GIVE_UP_AFTER = 10;
+/** Credits for one million tokens. With a credit worth a cent, what a small model costs. */
+export const DEFAULT_PRICE = { input: 100, output: 500 };
+/** Answers are short lists. This is what one is held to be at most when credits are set aside for it. */
+const LONG_ANSWER = 4000;
+const HOLD_MINUTES = 10;
 
 /** Turns and facts of a muted connection are not read. They wait, in case it is unmuted. This says it across users. */
 const unmuted = (alias: string) => `not exists (select 1 from clients c where c.id = ${alias}.client_id and c.muted_at is not null)`;
@@ -89,13 +96,15 @@ interface Batch { space: string; events: (EventRow & { text_hash: string })[]; k
 export interface DistillResult { events: number; facts: number }
 /** One pass over a user's pending turns. */
 interface Run {
-  userId: string; lease: string; worked: boolean; failures: number; lastError?: Error;
+  userId: string; whose: Whose; lease: string; calls: number; worked: boolean; failures: number; lastError?: Error;
   /** Turns the model could not handle even alone. They are given up only if the model handled others. */
   suspects: Map<string, string>;
 }
 
+export interface DistillOptions { people: Directory; price: { input: number; output: number }; monthlyTokenLimit: number | null }
+
 export class DistillWorker {
-  constructor(private readonly db: Db, private readonly model: Distiller, private readonly options: { monthlyTokenLimit: number | null }) {}
+  constructor(private readonly db: Db, private readonly connections: Connections, private readonly model: Distiller, private readonly options: DistillOptions) {}
 
   /** Users whose pending turns are worth a call now. */
   async due(limit = 100): Promise<string[]> {
@@ -122,12 +131,14 @@ export class DistillWorker {
          where distilling.lease_until is null or distilling.lease_until < now() returning user_id`, [userId, lease, LEASE_SECONDS]);
     if (!rows.length) return null;
     const done: DistillResult = { events: 0, facts: 0 };
-    const pass: Run = { userId, lease, worked: false, failures: 0, suspects: new Map() };
+    const pass: Run = { userId, whose: (await this.connections.whose(userId))!, lease, calls: 0, worked: false, failures: 0, suspects: new Map() };
     try {
       for (let i = 0; i < MAX_BATCHES; i++) {
         const muted = (await this.db.admin.query<{ id: string }>('select id::text from clients where user_id = $1 and muted_at is not null', [userId])).rows.map((r) => r.id);
         const batch = await this.db.asUser(userId, (sql) => this.next(sql, userId, muted, [...pass.suspects.keys()]));
         if (!batch) break;
+        // Nobody is asking, so this has to: they may have left meanwhile, and then nobody reads this memory for them.
+        if (!await mayOpen(this.options.people, await this.options.people.identity(pass.whose.person), pass.whose)) throw new Error('This person is no longer in the organization that this memory belongs to.');
         if (await this.overLimit(userId)) throw new Error('The monthly model limit is used up. New turns are kept and searchable, and will be distilled next month or when the limit is raised.');
         const r = await this.distil(pass, batch);
         done.events += r.events;
@@ -148,6 +159,31 @@ export class DistillWorker {
       throw e;
     }
     return done;
+  }
+
+  /** One call of the model. The organization pays; what is only the person's has nobody to charge and is held by the monthly limit. */
+  private async complete(pass: Run, user: string): Promise<Completion> {
+    const ask = () => this.model.complete({ system: SYSTEM, user, schema: SCHEMA });
+    const { people: { credits }, price } = this.options;
+    const { person, organization } = pass.whose;
+    const cost = (u: Usage) => Math.ceil((u.inputTokens * price.input + u.outputTokens * price.output) / 1000) / 1000;
+    const most = cost({ inputTokens: estimateTokens(SYSTEM + JSON.stringify(SCHEMA) + user), outputTokens: LONG_ANSWER });
+    if (!credits || organization === null || most === 0) return ask();
+    const { id } = await credits.reserve({ organization, person, reference: `${pass.lease}-${++pass.calls}`, what: this.model.name, credits: most, minutes: HOLD_MINUTES });
+    // A call that failed without saying what it used is free for them.
+    let used: Usage = { inputTokens: 0, outputTokens: 0 };
+    try {
+      const answer = await ask();
+      used = answer;
+      return answer;
+    } catch (e) {
+      if (e instanceof UnusableAnswer) used = e;
+      throw e;
+    } finally {
+      // Safe to send twice. If it never arrives, the credits are free again soon, and the answer is not thrown away for it.
+      const settle = () => credits.settle({ id, credits: cost(used) });
+      await settle().catch(settle).catch(() => {});
+    }
   }
 
   private async spent(userId: string, usage: Usage): Promise<void> {
@@ -200,7 +236,7 @@ export class DistillWorker {
       ...(batch.events.length ? batch.events.map((e, i) => turnLine(e, i + 1)) : ['None. Only check the known facts for contradictions.']),
     ].join('\n');
     try {
-      const c = await this.model.complete({ system: SYSTEM, user, schema: SCHEMA });
+      const c = await this.complete(pass, user);
       const parsed = Reading.safeParse(c.json);
       if (!parsed.success) throw new UnusableAnswer('The answer did not have the agreed shape.', c);
       await this.spent(userId, c);

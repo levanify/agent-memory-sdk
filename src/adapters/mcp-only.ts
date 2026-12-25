@@ -5,7 +5,7 @@
  */
 export interface McpOnly { name: string; steps: (url: string) => string[]; note?: string }
 
-const signIn = 'Sign in to your memory when the page opens, and approve the connection.';
+const signIn = 'Sign in when the page opens, choose whose memory it may use, and allow it.';
 
 export const MCP_ONLY = {
   // https://support.claude.com/en/articles/11175166
@@ -44,7 +44,7 @@ export const MCP_ONLY = {
   // https://manus.im/docs/integrations/custom-mcp
   manus: {
     name: 'Manus',
-    steps: (url) => ['Open Settings > Integrations > Custom MCP Servers and choose "Add Server".', `Name it agent-memory and enter ${url}.`, 'For authentication choose Bearer token and paste a token made for Manus in the memory dashboard.'],
+    steps: (url) => ['Open Settings > Integrations > Custom MCP Servers and choose "Add Server".', `Name it agent-memory and enter ${url}.`, 'For authentication choose Bearer token and paste a key for Manus. The dashboard of your memory says where to get one, under Connections.'],
   },
   // Not documented by Meta. This is what other memory vendors tell their users to do.
   muse: {

@@ -132,9 +132,8 @@ describe('connections', () => {
   });
   it('lists the spaces in use, personal first, without disconnected ones', () => {
     expect(logic.spacesOf([
-      { writeSpace: 'work', readSpaces: ['work', 'art'], revokedAt: null },
-      { writeSpace: 'personal', readSpaces: ['personal'], revokedAt: null },
-      { writeSpace: 'old', readSpaces: ['old'], revokedAt: at(1) },
+      { writeSpace: 'work', readSpaces: ['work', 'art'] },
+      { writeSpace: 'personal', readSpaces: ['personal'] },
     ])).toEqual(['personal', 'art', 'work']);
   });
   it('describes what a connection may do', () => {

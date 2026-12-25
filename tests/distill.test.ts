@@ -102,12 +102,12 @@ describe('distilling', () => {
   it('leaves a muted connection out, and reads it once unmuted', async () => {
     const { t, p, model, agent } = await start();
     await agent.memory.ingest([turn(1, 'planted text')]);
-    const id = (await t.service.accounts.listClients(p.userId)).find((c) => c.platform === 'claude-code')!.id;
-    await t.service.accounts.updateClient(p.userId, id, { muted: true });
+    const id = (await t.service.connections.list(p.userId)).find((c) => c.platform === 'claude-code')!.id;
+    await t.service.connections.update(p.userId, id, { muted: true });
     await t.service.db.admin.query(`update events set received_at = now() - interval '25 hours' where user_id = $1`, [p.userId]);
     await t.service.tick();
     expect(model.prompts).toHaveLength(0);
-    await t.service.accounts.updateClient(p.userId, id, { muted: false });
+    await t.service.connections.update(p.userId, id, { muted: false });
     await t.service.tick();
     expect(model.prompts).toHaveLength(1);
   });

@@ -12,7 +12,7 @@ export interface Sql {
   query<T = Record<string, unknown>>(text: string, params?: unknown[]): Promise<Rows<T>>;
 }
 export interface Db {
-  /** As the database owner: accounts, tokens, and work that spans users. */
+  /** As the database owner: whose memory a request reaches, and work that spans users. */
   admin: Sql;
   adminTx<T>(run: (sql: Sql) => Promise<T>): Promise<T>;
   /**

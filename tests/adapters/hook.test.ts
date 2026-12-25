@@ -38,7 +38,7 @@ describe.each(HOST_IDS)('%s', (host) => {
     const s = scenario(host, repo);
     const start = JSON.parse(await run(host, 'start', s.events.start));
     expect(s.injected.start(start)).toBe(server.brief.text);
-    expect(server.calls[0]).toMatchObject({ auth: `Bearer token-${host}` });
+    expect(server.calls[0]).toMatchObject({ auth: `Bearer token-${host}`, platform: host });
     expect(server.calls[0]!.path).toContain('project=web-shop');
 
     const prompt = await run(host, 'prompt', s.events.prompt);

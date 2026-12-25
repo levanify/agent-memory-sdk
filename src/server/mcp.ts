@@ -1,6 +1,7 @@
 /**
  * The MCP server. Three tools, because every tool costs tokens in every conversation and a model
- * chooses better among few. A fresh instance serves each request, bound to one connection.
+ * chooses better among few. A fresh instance serves each request, bound to one
+ * connection, and offers only what the user allowed it.
  */
 import { McpServer } from '@modelcontextprotocol/server';
 import { z } from 'zod';
@@ -21,10 +22,10 @@ const failed = (e: unknown) => {
   throw e;
 };
 
-export function mcpServer(memory: Memory): McpServer {
+export function mcpServer(memory: Memory, scopes: readonly string[]): McpServer {
   const server = new McpServer({ name: 'agent-memory', version: VERSION, title: 'Agent Memory' }, { instructions: INSTRUCTIONS });
 
-  server.registerTool('recall', {
+  if (scopes.includes('read')) server.registerTool('recall', {
     title: 'Recall',
     description: 'Search what the user and their AI agents did and said before, on any platform. With no arguments: who the user is, how they like to work, current projects and latest conversations. With query: matching facts and past turns. With id (from a result): that record in full with its surroundings.',
     inputSchema: z.object({
@@ -40,6 +41,8 @@ export function mcpServer(memory: Memory): McpServer {
       return text((await memory.recall({ query, project })).text || 'Nothing found. Try other words, or fewer.');
     } catch (e) { return failed(e); }
   });
+
+  if (!scopes.includes('write')) return server;
 
   server.registerTool('remember', {
     title: 'Remember',

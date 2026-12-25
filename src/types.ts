@@ -223,39 +223,56 @@ export interface IngestResult {
   erased: number;
 }
 
-/** What each connection may do. `owner` is the user in person; `agent` is any AI platform. */
+/** `owner` is the user in person; `agent` is any AI platform. */
 export type Role = 'owner' | 'agent';
+/** A `hook` runs beside the agent and reports the user's own words; `mcp` is an app that reports what a model chose to say. */
+export type Channel = 'hook' | 'mcp' | 'owner';
+/** What the user allowed an agent: `read` to recall, `write` to remember, forget and report turns. */
+export type Scope = 'read' | 'write';
+
+/** An agent that has been here, and what the user set for it in this memory. Adding and removing agents is done in Agent Access. */
 export interface Client {
   id: string;
   name: string;
   platform: string;
-  role: Role;
-  /** hook connections report the user's own words; mcp connections report what a model chose to say. */
-  channel: 'hook' | 'mcp' | 'owner';
   writeSpace: string;
   readSpaces: string[];
   createdAt: string;
   lastSeenAt: string | null;
   /** Everything it wrote is left out of every answer, but kept. Reversible. */
   mutedAt: string | null;
-  revokedAt: string | null;
 }
 
-/** Who a token belongs to. */
-/** `channel` says what the key is for. Servers before 0.3 do not send it. */
-export interface Me { name: string; role: Role; channel?: Client['channel']; clientId: string }
+/** Who is asking, and which memory answers. */
+export interface Me {
+  name: string;
+  role: Role;
+  channel: Channel;
+  scopes: Scope[];
+  clientId: string;
+  platform: string;
+  /** The organization this memory belongs to, or null for the person's own. */
+  organization: string | null;
+  /** The person's organizations, each with a memory of its own to switch to. Null when one person has this server to themselves. */
+  organizations: { id: string; name: string }[] | null;
+}
 
-export const ClientInput = z.object({
-  name: z.string().transform(line).pipe(z.string().min(1).max(80)),
-  platform: Id,
-  channel: z.enum(['hook', 'mcp']).default('hook'),
-  writeSpace: SpaceName.default(DEFAULT_SPACE),
-  /** Defaults to the write space alone. */
+/** What it takes to connect an agent. */
+export interface Connecting {
+  /** The MCP address. */
+  address: string;
+  /** Where agents are allowed, given keys and removed. Null when there is no such page. */
+  page: string | null;
+  /** The key of every agent. Null when each one signs in, or gets a key of its own on that page. */
+  key: string | null;
+}
+
+export const ClientChange = z.object({
+  name: z.string().transform(line).pipe(z.string().min(1).max(80)).optional(),
+  writeSpace: SpaceName.optional(),
   readSpaces: z.array(SpaceName).min(1).max(20).optional(),
+  muted: z.boolean().optional(),
 });
-export type ClientInput = z.input<typeof ClientInput>;
-
-export const ClientChange = z.object({ name: ClientInput.shape.name.optional(), writeSpace: SpaceName.optional(), readSpaces: ClientInput.shape.readSpaces, muted: z.boolean().optional() });
 export type ClientChange = z.input<typeof ClientChange>;
 
 const Page = { limit: z.coerce.number().int().min(1).max(500).optional(), offset: z.coerce.number().int().min(0).optional() };

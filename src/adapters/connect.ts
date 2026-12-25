@@ -24,7 +24,7 @@ export interface DisconnectOptions {
 }
 export interface ConnectOptions extends DisconnectOptions {
   url: string;
-  /** Required for platforms with hooks; the others sign in themselves. */
+  /** The agent's key. Required for platforms with hooks; the others sign in themselves. */
   token?: string;
   /** How to start this program. Defaults to `agent-memory`, found on the PATH. */
   command?: string;
@@ -131,7 +131,7 @@ function contextFor(host: Host, options: DisconnectOptions & { command?: string 
   const scope = options.scope ?? 'user';
   const program = options.command ?? (host.bareEnvironment ? `"${process.execPath}" "${fileURLToPath(new URL('../cli.js', import.meta.url))}"` : 'agent-memory');
   return {
-    scope, url, token, env: envFor(options.home),
+    scope, url, token, platform: host.id, env: envFor(options.home),
     root: scope === 'project' ? options.dir ?? process.cwd() : options.home ?? homedir(),
     command: (event) => `${program} hook ${host.id} ${event}`,
   };

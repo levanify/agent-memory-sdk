@@ -1,10 +1,11 @@
 /** The server on this computer: started in the background, one per user, with its files under ~/.agent-memory. */
 import { spawn, type ChildProcess } from 'node:child_process';
-import { closeSync, mkdirSync, openSync, readFileSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
+import { closeSync, mkdirSync, openSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { configFile, memoryHome, readConfig as readConfigFile, saveConfig as saveConfigFile, type Config, type Env } from '../adapters/home.js';
-import type { Accounts } from '../core/accounts.js';
 import { alive, holderOf, lockFile } from '../core/lock.js';
+import { WHO_DECIDES } from '../server/who-decides.js';
 
 const DEFAULT_PORT = 7490;
 
@@ -32,16 +33,17 @@ const without = (value: string | undefined): string | undefined => (value === 'o
 const sameSettings = (a: Settings, b: Settings): boolean => NAMES.every((n) => without(a[n]) === without(b[n]));
 
 export interface LocalConfig extends Config {
-  /** Key of the server at `url`, which may be this one or another. */
+  /** Of a server elsewhere at `url` that is yours alone. The one on this computer has its key in a file of its own. */
   ownerKey?: string;
-  /** The server on this computer. It keeps its own key, so that using another server for a while does not lock you out. */
-  local?: Settings & { port: number; ownerKey?: string; /** Told to stop, so hooks leave it alone. */ stopped?: boolean };
+  /** The server on this computer. */
+  local?: Settings & { port: number; /** Told to stop, so hooks leave it alone. */ stopped?: boolean };
 }
 
 export const readConfig = (env: Env): LocalConfig => readConfigFile<LocalConfig>(configFile(env));
 export const saveConfig = (env: Env, config: LocalConfig): void => saveConfigFile(configFile(env), config);
 export const dataDir = (env: Env) => join(memoryHome(env), 'data');
 export const modelsDir = (env: Env) => join(memoryHome(env), 'models');
+const keyFile = (env: Env) => join(memoryHome(env), 'owner-key');
 export const logFile = (env: Env) => join(memoryHome(env), 'server.log');
 /** Not "localhost": that may mean ::1, where another program could be listening on the same port. */
 const urlOf = (port: number) => `http://127.0.0.1:${port}`;
@@ -61,6 +63,8 @@ function launch(env: Env, local: NonNullable<LocalConfig['local']>): ChildProces
     detached: true, stdio: ['ignore', log, log],
     env: {
       ...env, AGENT_MEMORY_DATABASE_URL: '', AGENT_MEMORY_ORIGIN: '', HOST: '127.0.0.1', PORT: String(local.port),
+      // This server is for whoever has its key file. What decides for another program does not decide here.
+      ...Object.fromEntries(WHO_DECIDES.map((name) => [name, ''])),
       // Also those that are not set. The app around a hook may have an address of its own for a model, which is not where this memory goes.
       ...Object.fromEntries(NAMES.map((n) => [SETTINGS[n], without(local[n]) ?? ''])),
     },
@@ -109,10 +113,9 @@ export async function start(env: Env, { port, ...options }: StartOptions): Promi
     await new Promise((r) => setTimeout(r, 200));
   }
   const after = readConfig(env);
-  const ownerKey = after.local?.ownerKey;
   // Tokens belong to the server that issued them. This one may have moved to another port, which is no other server.
   const own = before.url === undefined || (before.local && before.url === urlOf(before.local.port));
-  saveConfig(env, { url, ownerKey, local: { ...wanted, ownerKey }, ...(own && { connections: after.connections }) });
+  saveConfig(env, { url, local: wanted, ...(own && { connections: after.connections }) });
   return { url, reconnect: before.url === undefined || before.url === url ? [] : Object.keys(before.connections ?? {}) };
 }
 
@@ -128,17 +131,27 @@ export async function stop(env: Env): Promise<boolean> {
   return true;
 }
 
-/** Before the server on this computer answers: there is one user, and it is you, and your key is in the config file. */
-export async function ownerReady(env: Env, port: number, accounts: Accounts): Promise<void> {
-  const config = readConfig(env);
-  const [me] = await accounts.listUsers();
-  let key = config.local?.ownerKey;
-  if (!me) key = (await accounts.createUser({ name: 'Me' })).ownerKey;
-  else if (!key || !(await accounts.principal(key))) key = await accounts.replaceOwnerKey(me.id);
-  const url = urlOf(port);
-  if (key !== config.local?.ownerKey) {
-    saveConfig(env, { ...config, local: { stopped: true, ...config.local, port, ownerKey: key }, ...((!config.url || config.url === url) && { url, ownerKey: key }) });
+/** The key of whoever uses this computer, made the first time. It is what signs you in, and what your agents' key is made from. */
+export function ownerKey(env: Env): string {
+  mkdirSync(memoryHome(env), { recursive: true, mode: 0o700 });
+  try {
+    writeFileSync(keyFile(env), `${randomBytes(24).toString('base64url')}\n`, { mode: 0o600, flag: 'wx' });
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e;
   }
+  return readFileSync(keyFile(env), 'utf8').trim();
+}
+
+/** The owner key for the server this computer uses. Undefined when people sign in to that one with Agent Access. */
+export function ownerKeyInUse(env: Env): string | undefined {
+  const { url, local, ownerKey: elsewhere } = readConfig(env);
+  return env.AGENT_MEMORY_OWNER_KEY || (local && url === urlOf(local.port) ? ownerKey(env) : elsewhere);
+}
+
+/** A server started in the foreground is the one this computer uses, unless it uses one already. */
+export function useThis(env: Env, port: number): void {
+  const config = readConfig(env);
+  if (!config.url) saveConfig(env, { ...config, url: urlOf(port), local: { stopped: true, ...config.local, port } });
 }
 
 /** Called by hooks: after a restart of the computer, the first agent to open brings memory back. */

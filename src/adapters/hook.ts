@@ -45,7 +45,7 @@ async function handle(platform: string, event: string, stdin: string, env: Env, 
   const input = host.parse(payload, event as HookEvent);
   if (!input) return;
   // Requests end a little before the deadline, so that a failed one is still handled.
-  const client = new MemoryClient({ ...connection, timeoutMs: Math.max(50, deadline - Date.now() - 100) });
+  const client = new MemoryClient({ ...connection, platform: host.id, timeoutMs: Math.max(50, deadline - Date.now() - 100) });
   const run = new Run(host, payload, input, new Session(host.id, input.session, env), client, env, out);
   await run[event as HookEvent]();
 }

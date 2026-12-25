@@ -4,7 +4,7 @@
  * MCP: https://antigravity.google/docs/mcp/
  */
 import { join } from 'node:path';
-import { bearer, mcpServer, mcpUrl, obj, SERVER, str, type Host } from './types.js';
+import { headersOf, mcpServer, mcpUrl, obj, SERVER, str, type Host } from './types.js';
 
 const inject = (context: string) => ({ injectSteps: [{ systemMessage: { systemMessage: context } }] });
 
@@ -55,7 +55,7 @@ export const antigravity: Host = {
     }));
     return [
       { kind: 'key', file: join(dir, 'hooks.json'), path: [SERVER], value: group },
-      ...mcpServer(c, join(dir, 'mcp_config.json'), { serverUrl: mcpUrl(c.url), headers: bearer(c.token) }),
+      ...mcpServer(c, join(dir, 'mcp_config.json'), { serverUrl: mcpUrl(c.url), headers: headersOf(c) }),
     ];
   },
   next: ['Start a new conversation. In the CLI, /hooks and /mcp list what is loaded.'],

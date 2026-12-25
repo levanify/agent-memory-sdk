@@ -50,6 +50,7 @@ describe.each(HOST_IDS)('%s', (host) => {
     const text = Object.values(snapshot(home)).join('\n');
     for (const { event } of HOSTS[host].hooks) expect(text).toContain(`hook ${host} ${event}`);
     expect(text).toContain(`${URL_}/mcp`);
+    expect(text).toMatch(new RegExp(`Agent-Memory-Platform"?( =|:) ?"${host}"`));
     disconnect(host, { home });
     expect(snapshot(home, /^\.agent-memory/)).toEqual({});
     expect(json('.agent-memory/config.json')).toEqual({ url: URL_, connections: {} });
