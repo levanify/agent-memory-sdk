@@ -91,6 +91,68 @@ docker compose up -d
 
 One stateless container and one Postgres with the `vector` extension, once `.env` says who may use it. [docs/self-hosting.md](docs/self-hosting.md) covers that, AWS, Azure, Google Cloud and backups. For one person, a key is enough. For several, or for chat apps, people sign in through Agent Access, which also decides what each agent may do. Everyone has a memory of their own, and one more in each organization they belong to; nobody else sees either. There is no separate paid edition with other code.
 
+## Set up Agent Access
+
+[Agent Access](https://github.com/levanify/agent-access-sdk) is a small server of its own. It keeps the accounts, groups and invitations for every Agent Kit product, so people sign in once for all of them. You need it when several people use one server, or for chat apps such as ChatGPT and Claude. Alone, an owner key is enough.
+
+**1. Start Agent Access**
+
+```sh
+git clone https://github.com/levanify/agent-access-sdk.git
+cd agent-access-sdk
+pnpm install
+pnpm dev
+```
+
+It prints its address, http://localhost:8788, and an owner key. Sign in with the key, and give your name and email address. You now run this server.
+
+**2. Connect Agent Memory**
+
+In Agent Access open **Projects**, and fill in **Connect a project**:
+
+| Field | On your own computer | On a server |
+| --- | --- | --- |
+| Name | Agent Memory | Agent Memory |
+| Address | `http://127.0.0.1:7490` | `https://memory.example.com` |
+| Sign-in address | `http://127.0.0.1:7490/access/callback` | `https://memory.example.com/access/callback` |
+| MCP address | `http://127.0.0.1:7490/mcp` | `https://memory.example.com/mcp` |
+| Agents may be allowed to | `read`, `write` | the same |
+
+Press **Connect**. It shows three settings, and the secret only this once.
+
+**3. Give Agent Memory the three settings**
+
+With the values you got:
+
+```sh
+export AGENT_ACCESS_URL=http://localhost:8788
+export AGENT_ACCESS_ID=project_…
+export AGENT_ACCESS_SECRET=secret_…
+agent-memory serve
+```
+
+Open http://127.0.0.1:7490 and sign in. You go to Agent Access, and come back signed in.
+
+**4. Bring people in**
+
+In Agent Access, make an organization and invite people to it by email address. A memory is never shared. Each person has one of their own, and one more in each organization they are in.
+
+**5. Connect an agent**
+
+```sh
+agent-memory connect codex --url http://127.0.0.1:7490
+```
+
+It asks for a key. Make one in Agent Access, under **Your agents**. A chat app needs only the MCP address, and sends its person to sign in.
+
+**Good to know**
+
+- Set only one of `AGENT_ACCESS_…`, `HOST_APP_…` and `OWNER_KEY`. With two of them the server does not start.
+- Decide before you begin to work. With another one of the three, people get other IDs, and cannot open what they made before.
+- Outside your own computer both servers need an `https://` address. Set `AGENT_MEMORY_ORIGIN` to the one of the memory. [Run Agent Access](https://github.com/levanify/agent-access-sdk/blob/main/docs/self-hosting.md) has its settings, with sign-in by Google or a company account.
+- With `docker compose`, put the three settings in `.env`. In Docker, `localhost` is the container itself, so give Agent Access an address that the container can reach too.
+- Whoever is removed in Agent Access loses access here within about a minute.
+
 ## What is proven and what is not
 
 **Answers.** On 224 questions of [LongMemEval-S](https://github.com/xiaowu0162/LongMemEval) that we never tuned on, each with about 50 past conversations, a small model (Claude Haiku 5.5) answered from one recall of about 1,460 tokens:
