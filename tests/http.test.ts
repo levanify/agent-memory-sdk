@@ -152,6 +152,8 @@ describe('MCP', () => {
     expect(said(await c.callTool({ name: 'recall', arguments: { id } }))).toContain('>> ');
     const saved = said(await c.callTool({ name: 'remember', arguments: { text: 'Prefers metric units', kind: 'preference' } }));
     expect((await claude.memory.brief()).text).toContain('metric units');
+    // Whoever sees everything can also open or forget one of them.
+    expect(said(await c.callTool({ name: 'recall', arguments: {} }))).toContain(`- [${saved.match(/f_\w+/)![0]}] Prefers metric units`);
     expect(said(await c.callTool({ name: 'forget', arguments: { id: saved.match(/f_\w+/)![0] } }))).toContain('Forgotten');
     expect((await claude.memory.brief()).text).not.toContain('metric units');
     expect((await c.callTool({ name: 'forget', arguments: { id: 'f_none' } })).isError).toBe(true);
