@@ -141,7 +141,10 @@ describe('MCP', () => {
     const claude = await p.connect('claude-code');
     await claude.memory.ingest([{ session: 's', turn: '1', user: 'The Heron release slips to 9 June', assistant: 'Noted.' }]);
     const c = await connect((await p.connect('chatgpt', { channel: 'mcp' })).token);
-    expect((await c.listTools()).tools.map((x) => x.name)).toEqual(['recall', 'remember', 'forget']);
+    const { tools } = await c.listTools();
+    expect(tools.map((x) => x.name)).toEqual(['recall', 'remember', 'forget']);
+    // Agent Kit leaves out a tool that does not say this.
+    expect(tools.map((x) => x._meta?.['kit'])).toEqual([{ v: 1, start: 'Open personal memory' }, { v: 1 }, { v: 1 }]);
     expect(c.getInstructions()!.slice(0, 512)).toContain('call recall with no arguments');
     const found = said(await c.callTool({ name: 'recall', arguments: { query: 'heron release' } }));
     expect(found).toContain('9 June');
