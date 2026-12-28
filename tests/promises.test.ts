@@ -211,3 +211,19 @@ describe('an embedding server that misbehaves', () => {
     } finally { await s.close(); }
   });
 });
+
+it('a Kit connection may replay its edit, but cannot replace an outdated fact or keep working while muted', async () => {
+  const { id } = await t.person('Kit user');
+  const actor = () => t.service.connections.forAgent({ person: id, organization: null }, {
+    id: 'kit-agent', name: 'Kit', channel: 'mcp', platform: 'kit', scopes: ['read', 'write'], delegated: true,
+  });
+  const who = await actor();
+  const memory = t.service.memory(who);
+  const before = await memory.remember({ text: 'I prefer tea.' });
+  const edit = { text: 'I prefer coffee.', replaces: [before.id] };
+  const saved = await memory.remember(edit);
+  expect((await memory.remember(edit)).id).toBe(saved.id);
+  await expect(memory.remember({ ...edit, text: 'I prefer water.' })).rejects.toThrow(/changed/);
+  await t.service.connections.update(who.userId, who.clientId, { muted: true });
+  await expect(actor()).rejects.toThrow(/muted/);
+});

@@ -9,6 +9,7 @@ export interface Principal {
   /** The memory: one person's, alone or in one organization. */
   userId: string;
   clientId: string;
+  delegated?: boolean;
   role: Role;
   channel: Channel;
   scopes: readonly Scope[];
@@ -19,7 +20,7 @@ export interface Principal {
 }
 
 /** An agent as it introduces itself. `name` and `platform` count the first time it comes; the user can change the name. */
-export interface Caller { id: string; name: string; platform: string; channel: 'hook' | 'mcp'; scopes: readonly Scope[] }
+export interface Caller { delegated?: boolean; id: string; name: string; platform: string; channel: 'hook' | 'mcp'; scopes: readonly Scope[] }
 
 interface ClientRow {
   id: string; user_id: string; agent: string | null; name: string; platform: string;
@@ -46,10 +47,11 @@ export class Connections {
   async forAgent(whose: Whose, agent: Caller): Promise<Principal> {
     const userId = await this.memoryOf(whose);
     const row = await this.client(userId, agent.id, agent);
+    if (agent.delegated && row.muted_at) throw new MemoryError('forbidden', 'The user muted this connection.');
     if (!row.last_seen_at || Date.now() - row.last_seen_at.getTime() > LAST_SEEN_EVERY_MS) {
       await this.db.admin.query('update clients set last_seen_at = now() where id = $1', [row.id]);
     }
-    return { userId, clientId: row.id, role: 'agent', channel: agent.channel, scopes: agent.scopes, platform: row.platform, writeSpace: row.write_space, readSpaces: row.read_spaces };
+    return { userId, clientId: row.id, ...(agent.delegated && { delegated: true }), role: 'agent', channel: agent.channel, scopes: agent.scopes, platform: row.platform, writeSpace: row.write_space, readSpaces: row.read_spaces };
   }
 
   /** The other way round, for work that starts from what is stored. */

@@ -45,6 +45,7 @@ export function callers(people: People, connections: Connections) {
     async agent(request: Request): Promise<{ who: Principal; identity: Identity; whose: Whose } | Response> {
       const identity = await people.agent(request);
       if (identity instanceof Response) return identity;
+      if (bearer(request)?.startsWith('kit_') && !identity.kit?.personal) throw new MemoryError('forbidden', 'Allow Memory separately before using it with Agent Kit.');
       const { agent, organization, scopes } = identity;
       const said = request.headers.get(PLATFORM_HEADER);
       const platform = said ? plain(said) : platformOf(agent.name);
@@ -52,7 +53,7 @@ export function callers(people: People, connections: Connections) {
       const who = await connections.forAgent(whose, {
         // All agents of somebody who is alone share one key, so what they call themselves tells them apart.
         ...(people.kind === 'me' ? { id: `${agent.id}/${platform}`, name: platform } : { id: agent.id, name: agent.name }),
-        platform, channel: channel(bearer(request)!), scopes: SCOPES.filter((s) => scopes.includes(s)),
+        platform, channel: channel(bearer(request)!), delegated: identity.kit?.personal === true, scopes: SCOPES.filter((s) => scopes.includes(s)),
       });
       return { who, identity, whose };
     },

@@ -141,7 +141,7 @@ export class Memory {
       if (!imported) await sql.query('delete from tombstones where user_id = $1 and source_key = $2', [this.who.userId, factKey(f.text)]);
       const id = await insertFact(sql, {
         userId: this.who.userId, clientId: this.who.clientId, platform: imported?.platform ?? this.who.platform, space: imported?.space ?? this.who.writeSpace,
-        project: f.project ?? null, text: f.text, kind: f.kind, trust, since: f.since ?? new Date(), replaces: f.replaces, sources: [], distilledBy: null,
+        project: f.project ?? null, text: f.text, kind: f.kind, trust, since: f.since ?? new Date(), requireActive: this.who.delegated === true, replaces: f.replaces, sources: [], distilledBy: null,
       });
       await this.audit(sql, 'remember', [id]);
       return this.factById(sql, id);

@@ -36,7 +36,7 @@ export const wasErased = async (sql: Sql, userId: string, text: string): Promise
 
 export interface NewFact {
   userId: string; clientId: string | null; platform: string; space: string; project: string | null; text: string; kind: FactKind; trust: number; since: Date;
-  replaces: string[]; sources: string[]; distilledBy: string | null;
+  requireActive?: boolean; replaces: string[]; sources: string[]; distilledBy: string | null;
 }
 
 /**
@@ -55,6 +55,10 @@ export async function insertFact(sql: Sql, f: NewFact): Promise<string> {
   const hash = hashText(text);
   const same = (await sql.query<{ id: string; trust: number; distilled_by: string | null }>(
     `select id, trust, distilled_by from facts where user_id = $1 and space = $2 and coalesce(project, '') = coalesce($3, '') and text_hash = $4 and status = $5 limit 1`, [f.userId, f.space, f.project, hash, status])).rows[0];
+  if (f.requireActive && old.length !== new Set(f.replaces).size) {
+    if (same) return same.id;
+    throw new MemoryError('invalid', 'A fact changed or is unavailable. Recall it again before replacing it.');
+  }
   let id = same?.id;
   // Something said outright stands on its own. That a conversation also mentions it does not tie it to that conversation.
   const sources = same && f.distilledBy && !same.distilled_by ? [] : [...f.sources];
