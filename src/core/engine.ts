@@ -216,7 +216,8 @@ export class Memory {
    * What an agent is told when a session starts. Computed from facts, never written by a model, so it
    * cannot drift; and the same facts always give the same text, so it does not disturb prompt caches.
    */
-  async brief(input: BriefQuery = {}): Promise<BriefResult> {
+  /** `named` puts the id before each fact, for an agent that may go on to open, replace or forget one. */
+  async brief(input: BriefQuery = {}, named = false): Promise<BriefResult> {
     const q = BriefQuery.parse(input);
     const view = await this.reading();
     return this.run(async (sql) => {
@@ -229,13 +230,14 @@ export class Memory {
           where place <= ${BRIEF_FACTS_PER_KIND} order by trust desc, coalesce(said_at, since) desc, id`,
         [this.who.userId, view.spaces, view.muted, q.project ?? null])).rows;
       const sessions = await this.sessionRows(sql, view, { limit: RECENT_SESSIONS, offset: 0, notSession: q.session, projectFirst: q.project, lastTurns: RECENT_TURNS });
+      const line = (f: FactRow, dated = false) => factLine(f, dated, named);
       const here = (f: FactRow) => q.project !== undefined && f.project === q.project;
       const sections: { title: string; share: number; lines: { id?: string; text: string }[] }[] = [
-        { title: 'How the user likes agents to work', share: 0.3, lines: facts.filter((f) => f.kind === 'preference').map((f) => factLine(f)) },
-        { title: 'About the user', share: 0.2, lines: facts.filter((f) => f.kind === 'profile').map((f) => factLine(f)) },
-        { title: `This project (${oneLine(q.project ?? '', 60)})`, share: 0.2, lines: facts.filter((f) => here(f) && (f.kind === 'project' || f.kind === 'note')).map((f) => factLine(f, true)) },
-        { title: 'Other current work', share: 0.1, lines: facts.filter((f) => !here(f) && f.kind === 'project').map((f) => factLine(f, true)) },
-        { title: 'Also remembered', share: 0.1, lines: facts.filter((f) => f.kind === 'note' && f.project === null).map((f) => factLine(f)) },
+        { title: 'How the user likes agents to work', share: 0.3, lines: facts.filter((f) => f.kind === 'preference').map((f) => line(f)) },
+        { title: 'About the user', share: 0.2, lines: facts.filter((f) => f.kind === 'profile').map((f) => line(f)) },
+        { title: `This project (${oneLine(q.project ?? '', 60)})`, share: 0.2, lines: facts.filter((f) => here(f) && (f.kind === 'project' || f.kind === 'note')).map((f) => line(f, true)) },
+        { title: 'Other current work', share: 0.1, lines: facts.filter((f) => !here(f) && f.kind === 'project').map((f) => line(f, true)) },
+        { title: 'Also remembered', share: 0.1, lines: facts.filter((f) => f.kind === 'note' && f.project === null).map((f) => line(f)) },
         { title: 'Latest conversations', share: 0.1, lines: sessions.filter((s) => s.title).map((s) => ({ text: `- ${day(s.last_at)}, ${s.platform}${s.project ? `, ${s.project}` : ''}: ${oneLine(s.title, 100)}` })) },
       ];
       const { lines, ids } = fit(sections, q.budget - estimateTokens(INTRO) - 10);
@@ -427,10 +429,10 @@ function joined(before: string, after: string, max: number): string {
   return both.length <= max ? both : after;
 }
 
-const factLine = (f: FactRow, dated = false): { id: string; text: string } => ({
+const factLine = (f: FactRow, dated: boolean, named: boolean): { id: string; text: string } => ({
   id: f.id,
   // Where an agent decided to save it on its own word, say so; the reader can weigh it.
-  text: `- ${oneLine(f.text)}${dated ? ` (${f.project ? `${oneLine(f.project, 60)}, ` : ''}${day(f.since)})` : ''}${f.trust <= TRUST.agent ? ` [saved by ${f.platform}]` : ''}`,
+  text: `- ${named ? `[${f.id}] ` : ''}${oneLine(f.text)}${dated ? ` (${f.project ? `${oneLine(f.project, 60)}, ` : ''}${day(f.since)})` : ''}${f.trust <= TRUST.agent ? ` [saved by ${f.platform}]` : ''}`,
 });
 
 /** Give each section its share of the budget, then hand what is left over to the sections in order. */

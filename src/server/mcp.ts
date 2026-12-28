@@ -40,7 +40,7 @@ export function mcpServer(memory: Memory, scopes: readonly string[]): McpServer 
   }, async ({ query, id, project }) => {
     try {
       if (id) return text(describe(await memory.open(id)));
-      if (!query?.trim()) return text((await memory.brief({ project, budget: 1200 })).text || 'Nothing is remembered yet.');
+      if (!query?.trim()) return text((await memory.brief({ project, budget: 1200 }, true)).text || 'Nothing is remembered yet.');
       return text((await memory.recall({ query, project })).text || 'Nothing found. Try other words, or fewer.');
     } catch (e) { return failed(e); }
   });
