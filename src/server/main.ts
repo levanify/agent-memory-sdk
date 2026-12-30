@@ -14,10 +14,10 @@ export interface ServerSettings {
   port: number;
   host: string;
   origin: string;
-  llm?: string;
-  embed?: string;
+  llm?: string | undefined;
+  embed?: string | undefined;
   /** Where the reranker is kept; unset when it is off. */
-  rerankFolder?: string;
+  rerankFolder?: string | undefined;
   monthlyTokenLimit: number | null;
   /** Credits for a million model tokens. */
   price: { input: number; output: number };

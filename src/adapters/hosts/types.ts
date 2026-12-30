@@ -19,20 +19,20 @@ export type Payload = Record<string, unknown>;
 
 export interface HookInput {
   session: string;
-  cwd?: string;
+  cwd?: string | undefined;
   /** The host's own id of the turn, given only if prompt and stop are known to carry the same one. */
-  turn?: string;
-  prompt?: string;
+  turn?: string | undefined;
+  prompt?: string | undefined;
   /** The prompt was written by a machine: a scheduled task, a subagent or another session. */
-  external?: boolean;
-  assistant?: string;
+  external?: boolean | undefined;
+  assistant?: string | undefined;
   /** The end of the turn is not final: background work will bring the agent back to it. */
-  unfinished?: boolean;
-  transcript?: string;
+  unfinished?: boolean | undefined;
+  transcript?: string | undefined;
 }
 
 /** What one transcript line says about the current turn. `user` marks where a turn begins. */
-export interface TranscriptLine { user?: boolean; assistant?: string; external?: boolean }
+export interface TranscriptLine { user?: boolean | undefined; assistant?: string | undefined; external?: boolean | undefined }
 
 export interface ConnectContext {
   scope: 'user' | 'project';

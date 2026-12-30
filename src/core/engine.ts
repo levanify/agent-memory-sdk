@@ -75,7 +75,7 @@ export class Memory {
   // -- writing
 
   /** Store finished turns. No model runs here; a turn is searchable as soon as this returns. */
-  async ingest(input: EventInput[], imported?: { platform: string; space?: string }): Promise<IngestResult> {
+  async ingest(input: EventInput[], imported?: { platform: string; space?: string | undefined }): Promise<IngestResult> {
     if (imported) this.mustBeOwner();
     if (this.who.channel === 'mcp') throw new MemoryError('forbidden', 'This connection can save facts, not whole conversations.');
     const events = input.map((e) => EventInput.parse(e));
@@ -130,7 +130,7 @@ export class Memory {
   }
 
   /** Save one stated fact, at once and without a model. */
-  async remember(input: FactInput, imported?: { platform: string; space?: string }): Promise<Fact> {
+  async remember(input: FactInput, imported?: { platform: string; space?: string | undefined }): Promise<Fact> {
     if (imported) this.mustBeOwner();
     const f = FactInput.parse(input);
     const trust = imported || !this.owner ? TRUST.agent : TRUST.confirmed;
@@ -407,7 +407,7 @@ export class Memory {
   }
   private async factById(sql: Sql, id: string): Promise<Fact> { return toFact(await this.factRow(sql, id)); }
 
-  private async sessionRows(sql: Sql, view: View, o: { limit: number; offset: number; platform?: string; space?: string; notSession?: string; projectFirst?: string; lastTurns?: number }) {
+  private async sessionRows(sql: Sql, view: View, o: { limit: number; offset: number; platform?: string | undefined; space?: string | undefined; notSession?: string | undefined; projectFirst?: string | undefined; lastTurns?: number | undefined }) {
     return (await sql.query<{ platform: string; session: string; project: string | null; space: string; title: string; title_id: string | null; turns: number; first_at: Date; last_at: Date }>(
       `with s as (
          select e.platform, e.session, max(e.project) as project, min(e.space) as space, count(*)::int as turns, min(e.at) as first_at, max(e.at) as last_at

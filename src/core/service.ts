@@ -11,16 +11,16 @@ import type { Directory } from './whose.js';
 export interface ServiceOptions {
   database: string;
   /** See core/models.ts for the forms. Unset: no distilling. */
-  distiller?: Distiller | string;
-  embedder?: Embedder | string;
+  distiller?: Distiller | string | undefined;
+  embedder?: Embedder | string | undefined;
   /** Reads the best results of a search again. See core/cross-encoder.ts for the one that runs on this machine. Unset: none. */
-  reranker?: Reranker;
+  reranker?: Reranker | undefined;
   /** Model tokens one memory may spend per month; null for no limit. */
-  monthlyTokenLimit?: number | null;
+  monthlyTokenLimit?: number | null | undefined;
   /** Says whether somebody still has the memory that work in the background is for, and holds the credits it costs. */
   people: Directory;
   /** Credits for a million model tokens, where work costs credits. */
-  price?: DistillOptions['price'];
+  price?: DistillOptions['price'] | undefined;
 }
 
 export const DEFAULT_MONTHLY_TOKENS = 5_000_000;
@@ -30,8 +30,8 @@ const USERS_AT_ONCE = 4;
 
 export class Service {
   readonly connections: Connections;
-  private timer?: NodeJS.Timeout;
-  private working?: Promise<void>;
+  private timer: NodeJS.Timeout | undefined;
+  private working: Promise<void> | undefined;
 
   private constructor(readonly db: Db, private readonly distiller: Distiller | null, private readonly embedder: Embedder, private readonly reranker: Reranker | null, private readonly distilling: DistillOptions) {
     this.connections = new Connections(db);

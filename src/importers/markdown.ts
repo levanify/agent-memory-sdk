@@ -141,7 +141,7 @@ function frontmatter(text: string): { fields: Record<string, string>; body: stri
   return { fields, body: m ? text.slice(m[0].length) : text };
 }
 
-export interface MemoryFile { name: string; modified?: Date; project?: string }
+export interface MemoryFile { name: string; modified?: Date | undefined; project?: string | undefined }
 
 export function factsIn(source: string, file: MemoryFile, stats: ImportStats): FactInput[] {
   const { fields, body: raw } = frontmatter(source.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n'));

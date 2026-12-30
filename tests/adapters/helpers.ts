@@ -15,7 +15,7 @@ export function tempHome(): string {
   return dir;
 }
 
-export interface Call { method: string; path: string; auth?: string; platform?: string | string[]; body: any }
+export interface Call { method: string; path: string; auth: string | undefined; platform: string | string[] | undefined; body: any }
 export interface FakeServer {
   url: string;
   calls: Call[];

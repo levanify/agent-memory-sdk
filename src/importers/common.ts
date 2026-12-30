@@ -19,7 +19,7 @@ export interface ImportOptions {
   /** Filled in while reading, so a caller can report progress and what was left out. */
   stats?: ImportStats;
   /** Project for facts whose source does not name one. Only the markdown importer uses it. */
-  project?: string;
+  project?: string | undefined;
 }
 
 export interface ImportBatch {
@@ -73,7 +73,7 @@ export async function* batches(items: AsyncIterable<Item>, stats: ImportStats): 
 }
 
 /** One turn being put together: a typed prompt and the last thing the assistant said to it. */
-export interface Turn { session: string; turn: string; user: string; assistant: string; at?: Date; project?: string }
+export interface Turn { session: string; turn: string; user: string; assistant: string; at?: Date | undefined; project?: string | undefined }
 
 export function turnItem({ session, turn, user, assistant, at, project }: Turn): Item {
   return { event: { session, turn, user, assistant, ...(at && { at }), ...(project && { project }) } };
@@ -116,8 +116,6 @@ export async function* walk(path: string, stats: ImportStats): AsyncGenerator<st
 export function openFile(path: string): Readable {
   const file = createReadStream(path);
   if (!path.endsWith('.zst')) return file;
-  // Added in Node 22.15, and this package runs from 22.12.
-  if (!('createZstdDecompress' in zlib)) { file.destroy(); throw new Error('reading .zst files needs Node 22.15 or later'); }
   const unpacked = zlib.createZstdDecompress();
   file.on('error', (e) => unpacked.destroy(e));
   unpacked.on('close', () => file.destroy());

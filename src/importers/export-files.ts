@@ -6,7 +6,7 @@ import type { Readable } from 'node:stream';
 import { isDir, isObject, newStats, parse, reason, skip, walk, type ImportStats, type Json } from './common.js';
 import { readZip } from './zip.js';
 
-export interface ExportFile { name: string; modified?: Date; open(): Promise<Readable> }
+export interface ExportFile { name: string; modified?: Date | undefined; open(): Promise<Readable> }
 
 /** Zips worth opening inside a folder: both vendors now split one export into several downloads. */
 const PART = /^(?:conversations|memories)\b.*\.zip$|part[-_ ]?\d+\.zip$/i;

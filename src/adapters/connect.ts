@@ -14,20 +14,20 @@ export const PLATFORMS = [...Object.keys(HOSTS), ...Object.keys(MCP_ONLY)] as Pl
 
 export interface DisconnectOptions {
   /** `project` writes the hooks and the skill into `dir` instead, for one repository. Never the token. */
-  scope?: 'user' | 'project';
+  scope?: 'user' | 'project' | undefined;
   /** The project folder. Defaults to the current one. */
-  dir?: string;
+  dir?: string | undefined;
   /** Report what would change and write nothing. */
-  dryRun?: boolean;
+  dryRun?: boolean | undefined;
   /** The user's home folder, for tests. */
-  home?: string;
+  home?: string | undefined;
 }
 export interface ConnectOptions extends DisconnectOptions {
   url: string;
   /** The agent's key. Required for platforms with hooks; the others sign in themselves. */
-  token?: string;
+  token?: string | undefined;
   /** How to start this program. Defaults to `agent-memory`, found on the PATH. */
-  command?: string;
+  command?: string | undefined;
 }
 
 export interface ConnectResult {
@@ -127,7 +127,7 @@ const locate = ({ home }: DisconnectOptions) => ({ config: configFile(envFor(hom
 /** A caller that names a home gets exactly that home, whatever this process's variables say. */
 const envFor = (home: string | undefined): Env => (home ? { HOME: home } : process.env);
 
-function contextFor(host: Host, options: DisconnectOptions & { command?: string }, url: string, token: string): ConnectContext {
+function contextFor(host: Host, options: DisconnectOptions & { command?: string | undefined }, url: string, token: string): ConnectContext {
   const scope = options.scope ?? 'user';
   const program = options.command ?? (host.bareEnvironment ? `"${process.execPath}" "${fileURLToPath(new URL('../cli.js', import.meta.url))}"` : 'agent-memory');
   return {

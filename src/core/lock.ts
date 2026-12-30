@@ -2,7 +2,7 @@
 import { execFileSync } from 'node:child_process';
 import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 
-interface Holder { pid: number; command?: string }
+interface Holder { pid: number; command: string | undefined }
 const held = new Set<string>();
 
 export const lockFile = (folder: string): string => `${folder.replace(/[\\/]+$/, '')}.lock`;

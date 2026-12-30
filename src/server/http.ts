@@ -23,7 +23,7 @@ export interface HttpOptions {
   webDir: string;
   /** Who people and agents are. The same as the service was opened with, and made for `origin` and `{origin}/mcp`. */
   people: People;
-  log?: (message: string) => void;
+  log?: ((message: string) => void) | undefined;
 }
 
 const STATUS = { invalid: 400, unauthorized: 401, forbidden: 403, not_found: 404, conflict: 409 } as const;

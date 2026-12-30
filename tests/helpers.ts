@@ -50,7 +50,7 @@ export async function openTest({ credits = null, ...options }: Partial<ServiceOp
         userId: who.userId,
         owner: service.memory(who),
         connect: async (platform: string, { channel = 'hook', scopes, name: called = platform, writeSpace, readSpaces }: Input = {}) => {
-          const allowed = pretend.allow(id, { name: called, organization, scopes });
+          const allowed = pretend.allow(id, { name: called, organization, ...(scopes && { scopes }) });
           const token = channel === 'hook' ? `aak_${allowed}` : allowed;
           const again = async () => {
             const found = await caller.agent(new Request(origin, { headers: { authorization: `Bearer ${token}`, 'agent-memory-platform': platform } }));
