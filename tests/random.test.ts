@@ -6,12 +6,13 @@ import { afterAll, beforeAll, expect, it } from 'vitest';
 import { connect, disconnect } from '../src/adapters/connect.js';
 import { HOST_IDS } from '../src/adapters/hosts/index.js';
 import type { Memory } from '../src/core/engine.js';
+import type { Distiller } from '../src/core/models.js';
 import { clean, wrap } from '../src/core/text.js';
 import { days } from '../src/core/when.js';
 import { importers, newStats } from '../src/importers/index.js';
 import { EventInput, type SavedRecord } from '../src/types.js';
 import { snapshot, tempHome } from './adapters/helpers.js';
-import { openTest } from './helpers.js';
+import { fact, openTest } from './helpers.js';
 
 const times = (few: number) => ({ numRuns: few * Number(process.env.RANDOM_TIMES ?? 1) });
 let t: Awaited<ReturnType<typeof openTest>>;
@@ -85,6 +86,118 @@ it('what was erased never comes back, whatever is reported or imported again, an
   expect(await records(q.owner)).toEqual(once);
   expect(after.length).toBeLessThanOrEqual(kept.length);
 }), times(15)));
+
+// Two agents, of which one can be muted, and their user. What anybody says is one of few things, so that they meet.
+const story = fc.array(fc.oneof(
+  { weight: 5, arbitrary: fc.record({ do: fc.constant('say' as const), by: fc.nat(1), n: fc.nat(3) }) },
+  { weight: 4, arbitrary: fc.record({ do: fc.constant('replace' as const), by: fc.nat(1), n: fc.nat(3), which: fc.nat(5) }) },
+  { weight: 4, arbitrary: fc.record({ do: fc.constant('talk' as const), by: fc.nat(1), n: fc.nat(5) }) },
+  { weight: 4, arbitrary: fc.record({ do: fc.constantFrom('forget' as const, 'erase' as const, 'erase turn' as const, 'erase session' as const), which: fc.nat(9) }) },
+  { weight: 6, arbitrary: fc.record({ do: fc.constantFrom('mute' as const, 'read' as const, 'import' as const, 'export' as const, 'put back' as const) }) },
+), { minLength: 4, maxLength: 22 });
+
+/** A model that finds in a turn what it is about, together with every other turn about the same. */
+const reader: Distiller = {
+  name: 'reader',
+  complete: async ({ user }) => {
+    const turns = user.split('\n').flatMap((l) => (l.startsWith('{"turn"') ? [JSON.parse(l) as { turn: number; user: string }] : []));
+    const facts = [...new Set(turns.map((x) => x.user.split(':')[0]!))].map((about) => fact(`${about} matters`, turns.filter((x) => x.user.startsWith(`${about}:`)).map((x) => x.turn)));
+    return { json: { facts, outdated: [], said_again: [] }, inputTokens: 1, outputTokens: 1 };
+  },
+};
+
+it('what was erased, forgotten or replaced is never seen again, and nothing else is ever lost', async () => {
+  const own = await openTest({ distiller: reader });
+  const turn = (n: number) => ({ session: `s${n % 2}`, turn: String(n), user: `Topic ${n % 3}: question ${n}`, assistant: `answer ${n}`, at: new Date(Date.UTC(2026, 0, 1 + n)) });
+  const drawn = (n: number) => `Topic ${n % 3} matters`;
+  const thing = (n: number) => `Thing ${n}`;
+  try {
+    await fc.assert(fc.asyncProperty(story, async (steps) => {
+      const p = await own.person();
+      const agents = [await p.connect('codex'), await p.connect('codex')];
+      let muted = false;
+      let file: SavedRecord[] = [];
+      // What the user knows. `gone` must not be seen, `kept` must be, and `hidden` is kept when the one who replaced it is muted.
+      const [gone, kept, hidden, erased] = [new Set<string>(), new Set<string>(), new Set<string>(), new Set<string>()];
+      const before = new Map<string, Set<string>>();
+      const turns = new Map<number, number>();
+      const away = new Set<number>();
+      const older = (text: string, all = new Set<string>()): Set<string> => { for (const x of before.get(text) ?? []) if (!all.has(x)) older(x, all.add(x)); return all; };
+      const leave = (text: string) => { gone.add(text); kept.delete(text); hidden.delete(text); };
+      const said = (text: string, by: number) => { gone.delete(text); erased.delete(text); hidden.delete(text); if (by === 0) kept.add(text); };
+      const owner = async () => (await p.at(null)).owner;
+      const active = async (m: Memory) => (await m.facts({ status: 'active', limit: 500 })).facts;
+      const listed = async () => (await active(await owner())).sort((a, b) => a.text.localeCompare(b.text));
+      const check = async (after: string) => {
+        const seen = (await listed()).map((f) => f.text);
+        expect(new Set(seen).size, `twice after ${after}`).toBe(seen.length);
+        expect(seen.filter((x) => gone.has(x)), `seen after ${after}`).toEqual([]);
+        expect([...kept].filter((x) => !seen.includes(x) && (muted || !hidden.has(x))), `lost after ${after}`).toEqual([]);
+      };
+      for (const s of steps) {
+        if ('by' in s) {
+          const memory = await agents[s.by]!.again();
+          if (s.do === 'talk') {
+            await memory.ingest([turn(s.n)]);
+            if (!away.has(s.n) && !turns.has(s.n)) turns.set(s.n, s.by);
+          } else if (s.do === 'say') {
+            // What a muted agent says is written down, and heard once it is no longer muted.
+            await memory.remember({ text: thing(s.n) });
+            said(thing(s.n), s.by);
+          } else if (!(muted && s.by === 1)) {
+            const all = (await listed()).filter((f) => f.text !== thing(s.n));
+            const old = all[s.which % (all.length || 1)];
+            if (!old) continue;
+            const { status } = await memory.remember({ text: thing(s.n), replaces: [old.id] });
+            if (status !== 'active') continue;
+            said(thing(s.n), s.by);
+            before.set(thing(s.n), (before.get(thing(s.n)) ?? new Set()).add(old.text));
+            if (s.by === 1) { if (kept.has(old.text)) hidden.add(old.text); } else for (const x of [old.text, ...older(old.text)]) if (x !== thing(s.n)) leave(x);
+          }
+        } else if (s.do === 'mute') {
+          muted = !muted;
+          await own.service.connections.update(p.userId, agents[1]!.client.id, { muted });
+        } else if (s.do === 'read') await own.service.distil(p.userId);
+        else if (s.do === 'export') file = (await records(await owner())).slice(0, 500);
+        else if (s.do === 'put back') { if (file.length) await (await owner()).restore(file); }
+        else if (s.do === 'import') {
+          for (const n of [0, 1]) await (await owner()).remember({ text: thing(n) }, { platform: 'markdown' }).catch(() => {});
+        } else if (!('which' in s)) continue;
+        else if (s.do === 'forget' || s.do === 'erase') {
+          const all = await listed();
+          const f = all[s.which % (all.length || 1)];
+          if (!f) continue;
+          if (s.do === 'forget') { await (await owner()).archive(f.id); leave(f.text); continue; }
+          await (await owner()).eraseFact(f.id, false);
+          leave(f.text); erased.add(f.text);
+        } else {
+          const all = [...turns.keys()];
+          const n = all[s.which % (all.length || 1)];
+          if (n === undefined) continue;
+          const found = (await records(await owner())).filter((r) => r.type === 'event' && (s.do === 'erase turn' ? r.turn === String(n) : r.session === `s${n % 2}`));
+          if (!found.length) continue;
+          await (await owner()).eraseEvents(s.do === 'erase turn' ? { ids: found.flatMap((r) => ('id' in r ? [r.id] : [])) } : { platform: 'codex', session: `s${n % 2}` });
+          for (const r of found) if (r.type === 'event') { away.add(Number(r.turn)); turns.delete(Number(r.turn)); erased.add(r.assistant); }
+          // Also what a muted agent had said there, and what is reported of it later.
+          if (s.do === 'erase session') for (const x of [0, 1, 2, 3, 4, 5]) if (x % 2 === n % 2) { away.add(x); turns.delete(x); }
+        }
+        await check(s.do);
+        const all = JSON.stringify((await records(await owner())).filter((r) => r.type !== 'erased'));
+        expect([...erased].filter((x) => all.includes(`"${x}"`)), `still there after ${s.do}`).toEqual([]);
+      }
+      // Every turn that is still here has been read.
+      if (muted) await own.service.connections.update(p.userId, agents[1]!.client.id, { muted: false });
+      muted = false;
+      await own.service.distil(p.userId);
+      for (const n of turns.keys()) if (!gone.has(drawn(n)) && !hidden.has(drawn(n))) kept.add(drawn(n));
+      await check('the end');
+      const elsewhere = await own.person();
+      const all = await records(await owner());
+      if (all.length) await elsewhere.owner.restore(all);
+      expect((await active(elsewhere.owner)).map((f) => f.text).sort()).toEqual((await listed()).map((f) => f.text));
+    }), times(25));
+  } finally { await own.close(); }
+});
 
 it('a connection reads exactly the spaces it was given, without what a muted one wrote', () => fc.assert(fc.asyncProperty(
   fc.array(fc.record({ space: fc.constantFrom('personal', 'work', 'health'), muted: fc.boolean() }), { minLength: 1, maxLength: 4 }), fc.uniqueArray(fc.constantFrom('personal', 'work', 'health'), { minLength: 1 }),

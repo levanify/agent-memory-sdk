@@ -198,6 +198,18 @@ describe('an agent that was muted', () => {
     expect(await inUse((await mute(false)).owner)).toEqual(['Allergic to penicillin']);
   });
 
+  it('takes nothing along that somebody else said too, or that was only its word against it', async () => {
+    const { bad, good, mute } = await both();
+    await bad.memory.remember({ text: 'Allergic to penicillin' });
+    await good.memory.remember({ text: 'Allergic to penicillin' });
+    const f = await good.memory.remember({ text: 'The invoice goes to accounts@heron.example' });
+    await good.memory.remember({ text: 'Pays by card' });
+    await bad.memory.remember({ text: 'Pays by card', replaces: [f.id] });
+    const all = ['Allergic to penicillin', 'Pays by card', 'The invoice goes to accounts@heron.example'];
+    expect(await inUse((await mute(true)).owner)).toEqual(all);
+    expect(await inUse((await mute(false)).owner)).toEqual(all.slice(0, 2));
+  });
+
   it('takes along what was also drawn from its turns, and the other turns are read again', async () => {
     for (const later of ['bad', 'good']) {
       const own = await openTest({ distiller: scripted({ facts: [fact('The deploy needs --skip-checks', [1, 2])] }, { facts: [fact('Deploys on Fridays', [1])] }) });
