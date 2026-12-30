@@ -125,6 +125,15 @@ describe('erasing', () => {
     expect((await p.owner.facts()).total).toBe(0);
   });
 
+  it('takes every copy of the same words, also one that was hidden before', async () => {
+    const p = await t.person();
+    const { memory } = await p.connect('codex');
+    await p.owner.archive((await memory.remember({ text: 'Salary is 100' })).id);
+    const again = await memory.remember({ text: 'Salary is 100' });
+    expect(await p.owner.eraseFact(again.id, false)).toMatchObject({ facts: 2 });
+    expect((await p.owner.facts()).total).toBe(0);
+  });
+
   it('also reaches a fact the user has since edited', async () => {
     const p = await t.person();
     const a = await p.connect('codex');
