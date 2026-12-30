@@ -144,13 +144,18 @@ describe('MCP', () => {
     const { tools } = await c.listTools();
     expect(tools.map((x) => x.name)).toEqual(['recall', 'remember', 'forget']);
     // Agent Kit leaves out a tool that does not say this.
-    expect(tools.map((x) => x._meta?.['kit'])).toEqual([{ v: 1, start: 'Open personal memory' }, { v: 1 }, { v: 1 }]);
+    expect(tools.map((x) => x._meta?.['kit'])).toEqual([{ v: 1, actionVersion: 1, start: 'Open personal memory' }, { v: 1, actionVersion: 1 }, { v: 1, actionVersion: 1 }]);
     expect(c.getInstructions()!.slice(0, 512)).toContain('call recall with no arguments');
     const found = said(await c.callTool({ name: 'recall', arguments: { query: 'heron release' } }));
     expect(found).toContain('9 June');
     const id = found.match(/e_\w+/)![0];
     expect(said(await c.callTool({ name: 'recall', arguments: { id } }))).toContain('>> ');
-    const saved = said(await c.callTool({ name: 'remember', arguments: { text: 'Prefers metric units', kind: 'preference' } }));
+    const result = await c.callTool({ name: 'remember', arguments: { text: 'Prefers metric units', kind: 'preference' } });
+    const saved = said(result);
+    expect(result.structuredContent).toMatchObject({ personal: true, version: 1, id: saved.match(/f_\w+/)?.[0] });
+    expect(JSON.stringify(result.structuredContent)).not.toContain('metric units');
+    const brief = await c.callTool({ name: 'recall', arguments: {} });
+    expect(brief.structuredContent).toMatchObject({ ids: expect.arrayContaining([saved.match(/f_\w+/)?.[0]]) });
     expect((await claude.memory.brief()).text).toContain('metric units');
     // Whoever sees everything can also open or forget one of them.
     expect(said(await c.callTool({ name: 'recall', arguments: {} }))).toContain(`- [${saved.match(/f_\w+/)![0]}] Prefers metric units`);
