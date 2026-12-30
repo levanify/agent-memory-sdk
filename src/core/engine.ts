@@ -192,7 +192,7 @@ export class Memory {
       const project = change.project === undefined ? old.project : change.project;
       // The user has chosen: neither the fact it contradicted nor a rejected wording stays open.
       const settle = async (winner: string) => {
-        if (old.disputes) await closeFacts(sql, this.who.userId, [old.disputes].filter((x) => x !== winner), winner, new Date());
+        if (old.disputes) await closeFacts(sql, this.who.userId, [old.disputes].filter((x) => x !== winner), winner, new Date(), this.who.clientId);
         await sql.query(`update facts set status = 'superseded', until = greatest(since, now()), replaced_by = $3, disputes = null where user_id = $1 and id = $2 and id <> $3 and status = 'disputed'`, [this.who.userId, id, winner]);
       };
       const hash = hashText(text);

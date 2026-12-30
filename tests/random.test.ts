@@ -117,14 +117,15 @@ it('what was erased, forgotten or replaced is never seen again, and nothing else
       const agents = [await p.connect('codex'), await p.connect('codex')];
       let muted = false;
       let file: SavedRecord[] = [];
-      // What the user knows. `gone` must not be seen, `kept` must be, and `hidden` is kept when the one who replaced it is muted.
+      // What the user knows. `gone` must not be seen, `kept` must be, and `hidden` was replaced by the one that can be muted.
       const [gone, kept, hidden, erased] = [new Set<string>(), new Set<string>(), new Set<string>(), new Set<string>()];
       const before = new Map<string, Set<string>>();
       const turns = new Map<number, number>();
       const away = new Set<number>();
       const older = (text: string, all = new Set<string>()): Set<string> => { for (const x of before.get(text) ?? []) if (!all.has(x)) older(x, all.add(x)); return all; };
       const leave = (text: string) => { gone.add(text); kept.delete(text); hidden.delete(text); };
-      const said = (text: string, by: number) => { gone.delete(text); erased.delete(text); hidden.delete(text); if (by === 0) kept.add(text); };
+      const last = new Map<string, number>();
+      const said = (text: string, by: number) => { last.set(text, by); gone.delete(text); erased.delete(text); hidden.delete(text); if (by === 0) kept.add(text); };
       const owner = async () => (await p.at(null)).owner;
       const active = async (m: Memory) => (await m.facts({ status: 'active', limit: 500 })).facts;
       const listed = async () => (await active(await owner())).sort((a, b) => a.text.localeCompare(b.text));
@@ -145,14 +146,25 @@ it('what was erased, forgotten or replaced is never seen again, and nothing else
             await memory.remember({ text: thing(s.n) });
             said(thing(s.n), s.by);
           } else if (!(muted && s.by === 1)) {
-            const all = (await listed()).filter((f) => f.text !== thing(s.n));
+            const now = await listed();
+            const all = now.filter((f) => f.text !== thing(s.n));
             const old = all[s.which % (all.length || 1)];
             if (!old) continue;
             const { status } = await memory.remember({ text: thing(s.n), replaces: [old.id] });
             if (status !== 'active') continue;
             said(thing(s.n), s.by);
             before.set(thing(s.n), (before.get(thing(s.n)) ?? new Set()).add(old.text));
-            if (s.by === 1) { if (kept.has(old.text)) hidden.add(old.text); } else for (const x of [old.text, ...older(old.text)]) if (x !== thing(s.n)) leave(x);
+            if (s.by === 1) hidden.add(old.text);
+            else {
+              leave(old.text);
+              for (const x of older(old.text)) {
+                if (x === thing(s.n) || x === old.text) continue;
+                if (!now.some((f) => f.text === x)) leave(x);
+                // It was there beside the old one, so this does not reach it.
+                else if (muted) hidden.delete(x);
+                else if (last.get(x) === 1) kept.delete(x);
+              }
+            }
           }
         } else if (s.do === 'mute') {
           muted = !muted;

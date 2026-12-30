@@ -11,6 +11,12 @@ export async function settleMuted(sql: Sql, userId: string, muted: string[], add
   const args = [userId, muted];
   const hidden = (alias: string) => `(${alias}.client_id is not null and ${alias}.client_id::text = any($2::text[]))`;
 
+  // Whoever else said it still says it.
+  await sql.query(
+    `update facts f set client_id = x.other, also_by = array_append(array_remove(f.also_by, x.other), f.client_id)
+       from (select id, (select o from unnest(also_by) o where o::text <> all($2::text[]) limit 1) as other from facts where user_id = $1) x
+      where f.user_id = $1 and x.id = f.id and x.other is not null and ${hidden('f')}`, args);
+
   // A fact is as muted as any turn it was drawn from. As with erasing, the other turns are read again.
   const { rows } = await sql.query<{ id: string }>(
     `update facts f set client_id = x.client_id from (
@@ -21,10 +27,11 @@ export async function settleMuted(sql: Sql, userId: string, muted: string[], add
     `update events e set distilled_at = null where user_id = $1 and not sealed and not ${hidden('e')} and id in (select event_id from fact_sources where user_id = $1
        and (fact_id = any($3::text[]) or fact_id in (select id from facts where user_id = $1 and client_id::text = $4)))`, [...args, rows.map((r) => r.id), added]);
 
-  // Who replaced a fact, and who replaced that: whatever of it is heard. An active fact in this list was brought back below.
+  // Who replaced a fact, and who replaced that: whatever of it is heard, both the new fact and whoever said that it replaces. An active fact in this list was brought back below.
+  const replaces = (alias: string) => `not ${hidden('n')} and (${alias}.closed_by is null or ${alias}.closed_by::text <> all($2::text[]))`;
   const chain = `with recursive chain(id, next, heard) as (
-      select f.id, n.id, not ${hidden('n')} from facts f join facts n on n.user_id = $1 and n.id = f.replaced_by where f.user_id = $1 and f.status in ('active', 'superseded') and not ${hidden('f')}
-      union select c.id, n.id, not ${hidden('n')} from chain c join facts x on x.user_id = $1 and x.id = c.next join facts n on n.user_id = $1 and n.id = x.replaced_by where not c.heard)
+      select f.id, n.id, ${replaces('f')} from facts f join facts n on n.user_id = $1 and n.id = f.replaced_by where f.user_id = $1 and f.status in ('active', 'superseded') and not ${hidden('f')}
+      union select c.id, n.id, ${replaces('x')} from chain c join facts x on x.user_id = $1 and x.id = c.next join facts n on n.user_id = $1 and n.id = x.replaced_by where not c.heard)
     , replaced(id, heard) as (select id, bool_or(heard) from chain group by id)`;
   const back = (await sql.query<{ id: string }>(
     `${chain} select distinct on (f.space, coalesce(f.project, ''), f.text_hash) f.id from facts f join replaced r on r.id = f.id

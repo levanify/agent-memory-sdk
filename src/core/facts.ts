@@ -59,6 +59,7 @@ export async function insertFact(sql: Sql, f: NewFact): Promise<string> {
         [f.userId, id, f.trust, f.clientId, f.platform, f.distilledBy, f.kind, f.since, stronger?.id ?? null]);
     } else {
       await saidAgain(sql, f.userId, [id], f.since);
+      if (!f.distilledBy) await sql.query('update facts set also_by = array_append(array_remove(also_by, $3::uuid), $3::uuid) where user_id = $1 and id = $2 and client_id <> $3::uuid', [f.userId, id, f.clientId]);
       if (f.trust > same.trust) {
         await sql.query('update facts set trust = $3 where user_id = $1 and id = $2', [f.userId, id, f.trust]);
         // Said outright, or drawn from better words, it is theirs.
@@ -66,7 +67,7 @@ export async function insertFact(sql: Sql, f: NewFact): Promise<string> {
       }
     }
     // It is believed again, whoever had replaced it.
-    await sql.query('update facts set replaced_by = null where user_id = $1 and id = $2', [f.userId, id]);
+    await sql.query('update facts set replaced_by = null, closed_by = null where user_id = $1 and id = $2', [f.userId, id]);
     if (unheard || (!f.distilledBy && f.trust > same.trust)) await sql.query('delete from fact_sources where user_id = $1 and fact_id = $2', [f.userId, id]);
   } else {
     id = newId('f');
@@ -83,7 +84,7 @@ export async function insertFact(sql: Sql, f: NewFact): Promise<string> {
   for (const eventId of new Set(sources)) {
     await sql.query('insert into fact_sources (user_id, fact_id, event_id) values ($1, $2, $3) on conflict do nothing', [f.userId, id, eventId]);
   }
-  if (!stronger) await closeFacts(sql, f.userId, old.map((o) => o.id).filter((o) => o !== id), id, f.since);
+  if (!stronger) await closeFacts(sql, f.userId, old.map((o) => o.id).filter((o) => o !== id), id, f.since, f.clientId);
   return id;
 }
 
@@ -91,11 +92,13 @@ export async function insertFact(sql: Sql, f: NewFact): Promise<string> {
 export const saidAgain = (sql: Sql, userId: string, ids: string[], at: Date): Promise<unknown> =>
   sql.query(`update facts set said_at = greatest(said_at, since, $3::timestamptz) where user_id = $1 and id = any($2::text[]) and status = 'active'`, [userId, ids, at]);
 
-/** Close facts in favour of one that is still believed. Whoever disputed a closed fact now disputes its successor. */
-export async function closeFacts(sql: Sql, userId: string, ids: string[], by: string, at: Date): Promise<void> {
+/** Close facts in favour of one that is still believed. `closedBy`: the connection that said so. Whoever disputed a closed fact now disputes its successor. */
+export async function closeFacts(sql: Sql, userId: string, ids: string[], by: string, at: Date, closedBy: string | null): Promise<void> {
   if (!ids.length) return;
   const { rows } = await sql.query<{ id: string }>(
-    `update facts set status = 'superseded', until = greatest(since, $4::timestamptz), replaced_by = $3 where user_id = $1 and id = any($2::text[]) and status = 'active'
-       and exists (select 1 from facts b where b.user_id = $1 and b.id = $3 and b.status = 'active') returning id`, [userId, ids, by, at]);
+    `update facts set status = 'superseded', until = greatest(since, $4::timestamptz), replaced_by = $3, closed_by = $5 where user_id = $1 and id = any($2::text[]) and status = 'active'
+       and exists (select 1 from facts b where b.user_id = $1 and b.id = $3 and b.status = 'active') returning id`, [userId, ids, by, at, closedBy]);
+  // What had come back because the one who replaced it is muted was there beside these, so it stands on its own now.
+  await sql.query(`update facts set replaced_by = null, closed_by = null where user_id = $1 and replaced_by = any($2::text[]) and status = 'active'`, [userId, rows.map((r) => r.id)]);
   await sql.query(`update facts set disputes = $3 where user_id = $1 and disputes = any($2::text[]) and id <> $3`, [userId, rows.map((r) => r.id), by]);
 }

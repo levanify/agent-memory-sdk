@@ -302,7 +302,7 @@ export class DistillWorker {
       }
       for (const { old, by } of answer.outdated) {
         const [o, b] = [batch.known[old - 1], batch.known[by - 1]];
-        if (o && b && o !== b && b.trust >= o.trust && b.since >= o.since) await closeFacts(sql, userId, [o.id], b.id, b.since);
+        if (o && b && o !== b && b.trust >= o.trust && b.since >= o.since) await closeFacts(sql, userId, [o.id], b.id, b.since, null);
       }
       const lastTurn = batch.events.at(-1);
       if (lastTurn) await saidAgain(sql, userId, answer.said_again.flatMap((n) => batch.known[n - 1]?.id ?? []), lastTurn.at);
