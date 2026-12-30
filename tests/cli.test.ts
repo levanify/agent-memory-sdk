@@ -249,7 +249,7 @@ it('lists the platforms and how each is connected', async ({ here: { run } }) =>
   expect(text).toMatch(/^chatgpt .*through MCP/m);
 });
 
-it('opens the dashboard without its key in the address', async ({ here: { home, env, run, ownerKey } }) => {
+it('opens the dashboard without its key in the address', async ({ here: { home, env, run, ownerKey }, expect }) => {
   expect(await run(['dashboard'])).toMatchObject({ code: 1, text: expect.stringContaining('agent-memory start') });
   const port = await freePort();
   await run(['start', '--port', port]);
@@ -296,7 +296,7 @@ it('disconnects an agent and leaves its files as they were', async ({ here: { ho
   expect(config().connections).toEqual({});
 });
 
-it('with Agent Access, sends agents there to sign in and tells it everything before it stops', async ({ here: { env } }) => {
+it('with Agent Access, sends agents there to sign in and tells it everything before it stops', async ({ here: { env }, expect }) => {
   const told: { action: string; outcome: string }[] = [];
   let busy = true;
   const organizations = [{ id: 'org_1', name: 'Studio', role: 'member' }];
