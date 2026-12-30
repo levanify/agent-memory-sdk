@@ -21,7 +21,7 @@ async function inOrganization(scopes: Scope[] = ['read', 'write'], headers = {})
   const at = await p.at(organization);
   const { token, client } = await at.connect('chatgpt', { channel: 'mcp', scopes });
   t.pretend.actions.length = 0;
-  return { ...at, person: p.id, organization, connection: client, mcp: await connectMcp(app, token, headers) };
+  return { ...at, person: p.id, organization, connection: client, token, cookie: p.cookie, mcp: await connectMcp(app, token, headers) };
 }
 
 it('three tools share one memory with everything else', async () => {
@@ -86,6 +86,39 @@ describe('Agent Access is told', () => {
     ]);
     for (const each of told) expect(each).toEqual({ action: each.action, outcome: each.outcome, ms: expect.any(Number), trace: TRACE, person, organization });
     expect(JSON.stringify(told)).not.toMatch(new RegExp(`zebedee|${id}|vault`));
+    await mcp.close();
+  });
+
+  it('the same about the HTTP API, but not about the turns that hooks send', async () => {
+    const { mcp, person, organization, token } = await inOrganization();
+    const call = async (method: string, path: string, body?: object): Promise<unknown> =>
+      (await app.send(path, { method, headers: { authorization: `Bearer ${token}`, 'x-kit-trace': TRACE }, ...(body && { body: JSON.stringify(body) }) })).json();
+    const { fact: { id } } = await call('POST', '/v1/facts', { text: 'The vault code is zebedee' }) as { fact: { id: string } };
+    await call('POST', '/v1/events', { events: [{ session: 's', turn: '1', user: 'zebedee', assistant: 'ok' }] });
+    await call('GET', '/v1/me');
+    await call('GET', '/v1/brief');
+    await call('POST', '/v1/recall', { query: 'zebedee' });
+    await call('GET', `/v1/items/${id}`);
+    await call('GET', '/v1/facts');
+    await call('GET', '/v1/sessions');
+    await call('GET', '/v1/sessions/events?platform=chatgpt&session=s');
+    await call('GET', '/v1/items/f_zebedee');
+    await call('POST', '/v1/recall', { query: 7 });
+    await call('POST', '/v1/facts', { text: '' });
+    await call('POST', `/v1/facts/${id}/archive`);
+    const told = t.pretend.actions;
+    expect(told.map((a) => [a.action, a.outcome])).toEqual([
+      ['remember', 'ok'], ...Array.from({ length: 6 }, () => ['recall', 'ok']), ['recall', 'refused'], ['recall', 'refused'], ['remember', 'refused'], ['forget', 'ok'],
+    ]);
+    for (const each of told) expect(each).toEqual({ action: each.action, outcome: each.outcome, ms: expect.any(Number), trace: TRACE, person, organization });
+    expect(JSON.stringify(told)).not.toMatch(new RegExp(`zebedee|${id}|vault`));
+    await mcp.close();
+  });
+
+  it('nothing about what the person does in the dashboard', async () => {
+    const { mcp, cookie, organization } = await inOrganization();
+    expect((await app.send(`/v1/facts?organization=${organization}`, { headers: { cookie } })).status).toBe(200);
+    expect(t.pretend.actions).toEqual([]);
     await mcp.close();
   });
 
