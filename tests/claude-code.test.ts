@@ -56,7 +56,7 @@ async function play(story: Said[], named: boolean) {
   writeFileSync(join(projects, 'x', `${SESSION}.jsonl`), lines.map((l) => JSON.stringify(l)).join('\n'));
   const there = async () => (await p.owner.session('claude-code', SESSION)).map((e) => [e.user, e.assistant]);
   const bring = async () => {
-    for await (const { events } of importers['claude-code']!.read(projects, {})) await p.owner.ingest(events, { platform: 'claude-code' });
+    for await (const { events } of importers['claude-code']!.read(projects, {})) await p.owner.ingest(events ?? [], { platform: 'claude-code' });
     return there();
   };
   return { owner: p.owner, captured: await there(), bring };

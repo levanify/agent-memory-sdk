@@ -10,6 +10,7 @@ import type { EventInput } from '../types.js';
 import { MemoryClient } from '../client/index.js';
 import { connectionFor, userHome, type Env } from './home.js';
 import { HOOK_EVENTS, hostFor, obj, type HookEvent, type HookInput, type Host, type Payload } from './hosts/index.js';
+import { withPrompt } from '../turns.js';
 import { projectName } from './project.js';
 import { Session } from './session.js';
 import { enqueue, flush } from './spool.js';
@@ -85,7 +86,7 @@ class Run {
     if (!open) this.session.clearExternal();
     state.turn = {
       id: this.input.turn ?? open?.id ?? `${Date.now().toString(36)}-${randomBytes(4).toString('hex')}`,
-      user: clip([open?.user, prompt].filter(Boolean).join('\n\n')),
+      user: clip(withPrompt(open?.user ?? '', prompt)),
       at: open?.at ?? new Date().toISOString(), done: false, external: open?.external || this.input.external,
     };
     this.session.save();
@@ -126,7 +127,7 @@ class Run {
       const event: EventInput = {
         session: input.session.slice(0, 200),
         // Must come out the same if the host reports this end twice; the server replaces the turn then.
-        turn: input.turn || turn?.id || createHash('sha256').update(`${user}\0${assistant}`).digest('hex').slice(0, 24),
+        turn: input.turn || input.name || turn?.id || createHash('sha256').update(`${user}\0${assistant}`).digest('hex').slice(0, 24),
         user, assistant, at: turn?.at ?? new Date().toISOString(), project: this.project(),
         external: Boolean(turn?.external || input.external || session.external || seen.external),
       };

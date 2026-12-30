@@ -22,6 +22,8 @@ export interface HookInput {
   cwd?: string | undefined;
   /** The host's own id of the turn, given only if prompt and stop are known to carry the same one. */
   turn?: string | undefined;
+  /** The host's name for the turn that ends, where only the end can tell it. An import finds the turn by it. */
+  name?: string | undefined;
   prompt?: string | undefined;
   /** The prompt was written by a machine: a scheduled task, a subagent or another session. */
   external?: boolean | undefined;

@@ -52,14 +52,14 @@ describe('claude-code', () => {
     expect(stats.skipped).toEqual({ 'slash command': 1 });
   });
 
-  it('adds words typed while the agent was working, and answers that follow a background task', async () => {
+  it('adds words typed while the agent was working, and keeps what follows a background task as a turn of its own, as the hooks do', async () => {
     const { events } = await run('claude-code', session(
       user('Run the tests'), says('Started.'),
       base({ type: 'attachment', attachment: { type: 'queued_command', prompt: 'only the fast ones', commandMode: 'prompt' } }),
       base({ type: 'attachment', attachment: { type: 'queued_command', prompt: '<task-notification>x</task-notification>', commandMode: 'task-notification' } }),
       user('<task-notification><status>completed</status></task-notification>', { origin: { kind: 'task-notification' } }), says('All 40 pass.'),
     ));
-    expect(events).toMatchObject([{ user: 'Run the tests\n\nonly the fast ones', assistant: 'All 40 pass.' }]);
+    expect(events).toMatchObject([{ user: 'Run the tests\n\nonly the fast ones', assistant: 'Started.' }, { user: '', assistant: 'All 40 pass.' }]);
   });
 
   it('gives a forked turn the name it has in the parent session', async () => {
@@ -72,7 +72,7 @@ describe('claude-code', () => {
 
   it('survives bad lines, missing fields and subagent files, and names turns the same every time', async () => {
     const path = folder({
-      'p/s1.jsonl': jsonl('{"type":"user","mess', '[]', '', { type: 'user' }, { type: 'user', message: { content: 'No ids or dates' } }, { type: 'brand-new-type', x: 1 }, { type: 'user', message: { content: 'Second' } }),
+      'p/s1.jsonl': jsonl('{"type":"user","mess', '[]', '', { type: 'user' }, { type: 'user', message: { content: 'No ids or dates' } }, { type: 'assistant', message: { content: 'Ok' } }, { type: 'brand-new-type', x: 1 }, { type: 'user', message: { content: 'Second' } }),
       'p/s1/subagents/agent-abc.jsonl': jsonl(user('from the parent agent')),
       'p/agent-old.jsonl': jsonl(user('from the parent agent')),
     });
@@ -85,7 +85,7 @@ describe('claude-code', () => {
 
   it('does not take a home folder for a project, or a worktree for its own', async () => {
     const { events } = await run('claude-code', session(
-      user('one', { cwd: '/Users/ann' }), user('two', { cwd: '/Users/ann/code/atlas/.claude/worktrees/fix-1' }), user('three', { cwd: 'C:\\work\\atlas' })));
+      user('one', { cwd: '/Users/ann' }), says('ok'), user('two', { cwd: '/Users/ann/code/atlas/.claude/worktrees/fix-1' }), says('ok'), user('three', { cwd: 'C:\\work\\atlas' })));
     expect(events.map((e) => e.project)).toEqual([undefined, 'atlas', 'atlas']);
   });
 });
