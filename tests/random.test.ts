@@ -146,6 +146,8 @@ it('what was erased, forgotten or replaced is never seen again, and nothing else
         const itself = all.find((r) => r.id === id)?.text;
         return [...new Set(all.filter((r) => line.has(r.id)).map((r) => r.text))].filter((x) => {
           if (x === itself) return false;
+          // The muted one says it still, where nobody sees it now.
+          if (muted && last.get(x) === 1) { kept.delete(x); hidden.delete(x); return false; }
           if (!now.some((f) => f.text === x)) return true;
           if (muted) hidden.delete(x); else if (last.get(x) === 1) kept.delete(x);
           return false;
