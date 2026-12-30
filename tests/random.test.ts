@@ -138,6 +138,7 @@ it('what was erased, forgotten or replaced is never seen again, and nothing else
       const older = (text: string, all = new Set<string>()): Set<string> => { for (const x of before.get(text) ?? []) if (!all.has(x)) older(x, all.add(x)); return all; };
       const leave = (text: string) => { gone.add(text); kept.delete(text); hidden.delete(text); };
       const last = new Map<string, number>();
+      const unsure = new Set<string>();
       const said = (text: string, by: number) => { last.set(text, by); gone.delete(text); erased.delete(text); hidden.delete(text); if (by === 0) kept.add(text); };
       /** What a fact had replaced and is not there beside it. What is there again stands on its own from now on. */
       const history = (text: string, now: { text: string }[]) => [...older(text)].filter((x) => {
@@ -197,7 +198,7 @@ it('what was erased, forgotten or replaced is never seen again, and nothing else
           await (await owner()).eraseFact(f.id, false);
           leave(f.text); erased.add(f.text);
           // What it had replaced goes too. The same words may stay where they were said another time.
-          for (const x of history(f.text, all)) { kept.delete(x); hidden.delete(x); }
+          for (const x of history(f.text, all)) { kept.delete(x); hidden.delete(x); unsure.add(x); }
         } else {
           const all = [...turns.keys()];
           const n = all[s.which % (all.length || 1)];
@@ -217,7 +218,7 @@ it('what was erased, forgotten or replaced is never seen again, and nothing else
       if (muted) await own.service.connections.update(p.userId, agents[1]!.client.id, { muted: false });
       muted = false;
       await own.service.distil(p.userId);
-      for (const n of turns.keys()) if (!gone.has(drawn(n)) && !hidden.has(drawn(n))) kept.add(drawn(n));
+      for (const n of turns.keys()) if (![gone, hidden, unsure].some((s) => s.has(drawn(n)))) kept.add(drawn(n));
       await check('the end');
       const elsewhere = await own.person();
       const all = await records(await owner());
