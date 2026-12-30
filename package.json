@@ -25,9 +25,9 @@
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc",
-    "lint": "oxlint --deny-warnings src tests evals",
+    "lint": "oxlint --deny-warnings src tests evals web",
     "test": "vitest run",
-    "check": "pnpm run typecheck && pnpm run lint && pnpm test",
+    "check": "node scripts/standard.mjs && pnpm run lint && pnpm run typecheck && pnpm test",
     "dev": "tsx src/cli.ts serve",
     "prepack": "tsc -p tsconfig.build.json"
   },

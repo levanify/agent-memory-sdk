@@ -43,7 +43,7 @@ export async function memory(page, route) {
     Object.assign(filter, change);
     openId = null;
     saveAddress();
-    load();
+    void load();
   };
 
   let typing;
@@ -99,7 +99,7 @@ export async function memory(page, route) {
         h('ul', { class: 'facts' }, group.facts.map(row)),
         totals[group.kind] > group.facts.length && h('button', {
           type: 'button', class: 'link more',
-          onclick: () => { wanted[group.kind] += PAGE; load(); },
+          onclick: () => { wanted[group.kind] += PAGE; void load(); },
         }, `Show ${Math.min(PAGE, totals[group.kind] - group.facts.length)} more`))),
       total === 0 && !linked && emptyList(filter, () => { search.value = ''; if (space) space.value = ''; changeFilter({ q: '', space: '' }); }));
     if (focusId !== undefined) (list.querySelector(`[data-fact="${CSS.escape(focusId)}"] .fact-text`) ?? heading).focus();
@@ -138,7 +138,7 @@ export async function memory(page, route) {
       if (open) {
         for (const other of list.querySelectorAll('li.open')) if (other !== item) other.querySelector('.fact-text').click();
         openId = fact.id;
-        details();
+        void details();
       } else if (openId === fact.id) openId = null;
       saveAddress();
     }
@@ -156,7 +156,7 @@ export async function memory(page, route) {
     const act = (label, run, props) => h('button', { type: 'button', class: 'button', onclick: (e) => run(e.currentTarget), ...props }, label);
 
     function actions(sources) {
-      const erase = act('Erase…', async () => { if (await eraseFact(fact, sources)) { openId = null; saveAddress(); load(neighbour()); } });
+      const erase = act('Erase…', async () => { if (await eraseFact(fact, sources)) { openId = null; saveAddress(); void load(neighbour()); } });
       if (fact.status === 'archived') {
         return h('div', { class: 'actions' }, act('Restore', (b) => change(b, () => api.updateFact(fact.id, { status: 'active' }), 'Restored.')), erase);
       }
@@ -168,7 +168,7 @@ export async function memory(page, route) {
           label: 'Undo',
           run: async () => {
             try { await api.updateFact(fact.id, { status: 'active' }); toast('Restored.'); } catch (e) { toast(e.message, { tone: 'bad' }); }
-            if (page.isConnected) load(fact.id);
+            if (page.isConnected) void load(fact.id);
           },
         })),
         erase);
@@ -184,7 +184,7 @@ export async function memory(page, route) {
       const stays = done.fact.status === filter.status;
       openId = stays ? done.fact.id : null;
       saveAddress();
-      load(stays ? done.fact.id : neighbour());
+      void load(stays ? done.fact.id : neighbour());
     }
 
     function about() {
@@ -221,7 +221,7 @@ export async function memory(page, route) {
           if (kind.value !== fact.kind) body.kind = kind.value;
           if ((project.value.trim() || null) !== fact.project) body.project = project.value.trim() || null;
           if (Object.keys(body).length === 0) return cancel();
-          change(save, () => api.updateFact(fact.id, body), 'Saved. Agents will use the new version.');
+          void change(save, () => api.updateFact(fact.id, body), 'Saved. Agents will use the new version.');
         },
       },
       field('Memory', input),
@@ -237,7 +237,7 @@ export async function memory(page, route) {
       panel.hidden = false;
       item.classList.add('open');
       text.setAttribute('aria-expanded', 'true');
-      details();
+      void details();
     }
     return item;
   }
