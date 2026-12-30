@@ -19,9 +19,9 @@ one that is only theirs. An organization they are not in is `not_found`. Agents 
 | `GET /v1/brief` | both | `project`, `budget`, `session` | `BriefResult` |
 | `POST /v1/recall` | both | `RecallQuery` | `RecallResult` |
 | `GET /v1/items/:id` | both | | `{ type: 'fact', fact, sources: EventRecord[] }` or `{ type: 'event', event, before: EventRecord[], after: EventRecord[] }` |
-| `POST /v1/facts` | both | `FactInput` | `{ fact: Fact }` |
+| `POST /v1/facts` | both | `FactInput` | `{ fact: Fact }`. An agent that may not read gets back only what it sent, and cannot use `replaces` |
 | `GET /v1/facts` | both | `status`, `kind`, `space`, `project`, `q`, `limit` (100), `offset` | `{ facts: Fact[], total }` |
-| `POST /v1/facts/:id/archive` | both | | `{ fact }`, hidden. An agent gets `forbidden` for a fact the user confirmed |
+| `POST /v1/facts/:id/archive` | both | | `{ fact }`, hidden. An agent must be allowed to read, and gets `forbidden` for a fact the user confirmed |
 | `PATCH /v1/facts/:id` | owner | `{ text?, kind?, project?, status?: 'active' \| 'archived' }` | `{ fact }`. New text makes a new fact that replaces the old one; either way trust becomes `confirmed`. `project: null` clears the project. `status: 'active'` confirms, restores or settles a dispute in its favour |
 | `DELETE /v1/facts/:id` | owner | `sources=true` also erases the turns it came from | `ErasureReceipt` |
 | `GET /v1/sessions` | both | `platform`, `space`, `limit` (50), `offset` | `{ sessions: SessionSummary[], total }` |
@@ -35,7 +35,7 @@ one that is only theirs. An organization they are not in is `not_found`. Agents 
 | `GET /v1/stats` | owner | | `Stats` |
 | `POST /v1/consolidate` | owner | | `{ events, facts }`: distil pending turns now |
 | `GET /v1/export` | owner | `format=jsonl\|markdown` | a file. Its JSON lines, except the first, can be sent back as `records` to `/v1/import`, in order, up to 500 at a time. They are put back as they were, trust included |
-| `POST /v1/import` | owner | `{ platform, space?, events?: EventInput[], facts?: FactInput[], records? }` | `IngestResult & { facts: number }`. `events` and `facts` are stored with `agent` trust at most. What the user erased stays erased and is counted in `erased` |
+| `POST /v1/import` | owner | `{ platform, space?, events?: EventInput[], facts?: FactInput[], records? }` | `IngestResult & { facts: number }`. `events` and `facts` are stored with `agent` trust at most. What the user erased stays erased and is counted in `erased`, like a fact that was forgotten, or replaced since |
 
 `ErasureReceipt` is `{ events: number, facts: number, requeued: number, readBy: string[] }`: what was removed, how many
 surviving turns will be distilled again, and which connections (by id) may already have read it.
@@ -55,7 +55,7 @@ On a server with an owner key, `signIn({ url, ownerKey })` from the client libra
 ## MCP
 
 `POST /mcp` is a streamable HTTP MCP server with the tools `recall`, `remember` and `forget`. An agent that may only read is
-offered `recall` alone. It accepts the same keys, and the tokens of apps that sign in. A client without one gets a 401 that
+offered `recall` alone, and one that may only write `remember` alone. It accepts the same keys, and the tokens of apps that sign in. A client without one gets a 401 that
 points to `/.well-known/oauth-protected-resource/mcp`, and from there to Agent Access, where it registers itself and the
 person allows it.
 

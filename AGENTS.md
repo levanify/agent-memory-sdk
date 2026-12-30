@@ -24,6 +24,7 @@ or option without a present need.
 | Whose memory somebody gets | `mayOpen()` in `src/core/whose.ts`; `src/server/callers.ts` asks it |
 | How something is found and ranked | `src/core/search.ts`, with `pnpm bench` and numbers from [evals](evals/README.md) before and after |
 | How turns become facts | `src/core/distill.ts` |
+| What was erased or forgotten, and what muting undoes | `src/core/gone.ts` and `src/core/muting.ts` |
 | A table, column or index | a new entry at the end of `MIGRATIONS` in `src/core/schema.ts` |
 | What an agent reads of a tool | `src/server/mcp.ts` |
 | What Agent Access is told of what agents do | `src/server/doing.ts` |
@@ -49,7 +50,7 @@ or option without a present need.
 | Each table has few places that write to it, and few places use the connection that sees everybody | `tests/architecture.test.ts` |
 | Row-level security guards every table that a request can reach | `tests/database.test.ts` |
 | A new way of reading respects spaces and muting, and is noted for the erasure receipt | `READS` in `tests/promises.test.ts` |
-| What was erased stays erased, and a turn that is reported again is kept once | `tests/random.test.ts`, `tests/isolation.test.ts` |
+| What was erased, forgotten or muted stays away, nothing else goes with it, and a turn that is reported again is kept once | `tests/random.test.ts`, `tests/gone.test.ts`, `tests/isolation.test.ts` |
 | A hook prints nothing, never fails and ends in time | `tests/adapters/hook.test.ts` |
 | Disconnecting gives back every settings file as it was | `tests/random.test.ts`, `tests/adapters/connect.test.ts` |
 | Every setting is documented | `tests/settings.test.ts` |
