@@ -28,7 +28,8 @@
     "lint": "oxlint --deny-warnings src tests evals web",
     "test": "vitest run",
     "test:database": "vitest run --exclude tests/panel.test.ts --exclude tests/cli.test.ts",
-    "check": "node scripts/standard.mjs && pnpm run lint && pnpm run typecheck && pnpm test",
+    "bench": "node scripts/bench.mjs tsx evals/evidence.ts",
+    "check": "node scripts/standard.mjs && node scripts/bench.mjs --check && pnpm run lint && pnpm run typecheck && pnpm test",
     "dev": "tsx src/cli.ts serve",
     "prepack": "tsc -p tsconfig.build.json"
   },

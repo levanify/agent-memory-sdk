@@ -89,6 +89,8 @@ The order of the results is the same as before for every question; only what is 
 
 The idea is from [gbrain](https://github.com/garrytan/gbrain-evals/blob/main/docs/benchmarks/2026-09-30-evidence-delivery.md), which measured that a model answers 361 of 400 questions with whole conversations and 253 with the matching passages alone. **We have not measured answers with 0.4.0.** This says what the model gets to read, not what it makes of it.
 
+`pnpm bench` asks the same of a small made-up history, [evidence.ts](evidence.ts), and needs no download. It shows what a change broke and where, not how good memory is.
+
 ## Does the agent answer better?
 
 ```bash

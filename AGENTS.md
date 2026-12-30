@@ -5,6 +5,7 @@ pnpm install
 pnpm run check        # standard, lint, types and all tests: run this before you finish. CI runs the same
 pnpm vitest run tests/http.test.ts   # one file
 UPDATE_CONTRACT=1 pnpm vitest run tests/mcp.test.ts   # after a tool changed and its `actionVersion` rose
+pnpm bench --against v0.8.0   # is all the evidence in what one recall returns? No model. `--save` keeps the result
 RANDOM_TIMES=30 pnpm vitest run tests/random.test.ts --test-timeout=500000   # more random cases, as CI does at night
 ```
 
@@ -21,7 +22,7 @@ or option without a present need.
 | What can be sent, and its limits | `src/types.ts`, which the server, the client library and the engine share |
 | Who may read or change what in a memory | `src/core/engine.ts` and `src/core/access.ts` |
 | Whose memory somebody gets | `mayOpen()` in `src/core/whose.ts`; `src/server/callers.ts` asks it |
-| How something is found and ranked | `src/core/search.ts`, with numbers from [evals](evals/README.md) before and after |
+| How something is found and ranked | `src/core/search.ts`, with `pnpm bench` and numbers from [evals](evals/README.md) before and after |
 | How turns become facts | `src/core/distill.ts` |
 | A table, column or index | a new entry at the end of `MIGRATIONS` in `src/core/schema.ts` |
 | What an agent reads of a tool | `src/server/mcp.ts` |
