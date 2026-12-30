@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { beforeAll, expect, test } from 'vitest';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
+import { connectionFor } from '../src/adapters/home.js';
 import { signIn } from '../src/client/index.js';
 import { VERSION } from '../src/version.js';
 import { TEMPLATE } from './template.js';
@@ -215,8 +216,24 @@ it('says how many turns wait', async ({ here: { home, run } }) => {
   const port = await freePort();
   await run(['start', '--port', port]);
   mkdirSync(join(home, 'm/spool'));
-  for (let i = 0; i < 7; i++) writeFileSync(join(home, `m/spool/cursor.${i}.json`), '{}');
-  expect((await run(['status'])).text).toMatch(/cursor: 7 turns not sent yet.*connect cursor/);
+  await run(['connect', 'cursor']);
+  for (let i = 0; i < 7; i++) writeFileSync(join(home, `m/spool/cursor.${connectionFor('cursor', { AGENT_MEMORY_HOME: join(home, 'm') })!.memory}.${i}.json`), '{}');
+  writeFileSync(join(home, 'm/spool/cursor.another.1.json'), '{}');
+  const { text } = await run(['status']);
+  expect(text).toMatch(/cursor: 7 turns not sent yet.*connect cursor/);
+  expect(text).toContain('cursor: 1 turn kept back, because it was meant for another memory');
+});
+
+it('knows a memory by its person and organization, whatever the key', async ({ here: { config, home, run } }) => {
+  const me = { name: 'Ada', person: 'u1', organization: 'o1', organizations: [], role: 'agent', channel: 'hook', scopes: ['read', 'write'], clientId: '7', platform: 'cursor' };
+  const memories: string[] = [];
+  for (const is of [{}, { clientId: '8' }, { organization: null }, { person: 'u2' }]) {
+    const there = await elsewhere({ ...me, ...is });
+    try { expect(await run(['connect', 'cursor', '--url', there.url], `aak_${memories.length}`)).toMatchObject({ code: 0 }); } finally { there.close(); }
+    memories.push(config().connections.cursor.memory.replace(there.url, ''));
+    rmSync(join(home, 'm/config.json'));
+  }
+  expect(memories).toEqual(['u1 o1', 'u1 o1', 'u1 ', 'u2 ']);
 });
 
 it('refuses a key that could not deliver a single turn, or that another agent has', async ({ here: { home, run } }) => {
