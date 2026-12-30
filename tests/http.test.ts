@@ -38,7 +38,7 @@ describe('REST', () => {
   it('answers every call of the client library in the shape it promises', async () => {
     const p = await t.person();
     const owner = as(p);
-    expect(await owner.me()).toEqual({ name: 'Ada', role: 'owner', channel: 'owner', scopes: ['read', 'write'], clientId: expect.any(String), platform: 'agent-memory', organization: null, organizations: [] });
+    expect(await owner.me()).toEqual({ name: 'Ada', person: p.id, role: 'owner', channel: 'owner', scopes: ['read', 'write'], clientId: expect.any(String), platform: 'agent-memory', organization: null, organizations: [] });
     expect(await owner.connecting()).toEqual({ address: `${origin}/mcp`, page: 'https://access.example.com/agents', key: null });
     const { client, token } = await p.connect('codex');
     const agent = sdk(token);

@@ -230,10 +230,10 @@ it('knows a memory by its person and organization, whatever the key', async ({ h
   for (const is of [{}, { clientId: '8' }, { organization: null }, { person: 'u2' }]) {
     const there = await elsewhere({ ...me, ...is });
     try { expect(await run(['connect', 'cursor', '--url', there.url], `aak_${memories.length}`)).toMatchObject({ code: 0 }); } finally { there.close(); }
-    memories.push(config().connections.cursor.memory.replace(there.url, ''));
+    memories.push(config().connections.cursor.memory.replace(`${there.url} `, ''));
     rmSync(join(home, 'm/config.json'));
   }
-  expect(memories).toEqual(['u1 o1', 'u1 o1', 'u1 ', 'u2 ']);
+  expect(memories).toEqual(['u1 o1', 'u1 o1', 'u1 ', 'u2 o1']);
 });
 
 it('refuses a key that could not deliver a single turn, or that another agent has', async ({ here: { home, run } }) => {

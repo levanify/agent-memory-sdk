@@ -115,7 +115,7 @@ export async function createApp(o: HttpOptions): Promise<Hono<Env>> {
   app.get('/v1/me', (c) => {
     const { who: { role, channel, scopes, clientId, platform }, identity, whose } = c.var;
     return c.json({
-      name: identity.person.name, role, channel, scopes: [...scopes], clientId, platform, organization: whose.organization,
+      name: identity.person.name, person: identity.person.id, role, channel, scopes: [...scopes], clientId, platform, organization: whose.organization,
       organizations: people.kind === 'me' ? null : identity.organizations.map(({ id, name }) => ({ id, name })),
     } satisfies Me);
   });

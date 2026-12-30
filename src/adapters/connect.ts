@@ -26,6 +26,8 @@ export interface ConnectOptions extends DisconnectOptions {
   url: string;
   /** The agent's key. Required for platforms with hooks; the others sign in themselves. */
   token?: string | undefined;
+  /** Which memory the key opens, if the server says. Another key of the same memory then gets the turns that wait. */
+  memory?: string | undefined;
   /** How to start this program. Defaults to `agent-memory`, found on the PATH. */
   command?: string | undefined;
 }
@@ -53,7 +55,7 @@ export function connect(platform: string, options: ConnectOptions): ConnectResul
   const context = contextFor(host, options, url, options.token);
   const changes = plan([...host.edits(context), skillFor(host, context)], 'add', isOurs(host.id));
   const config: Config = readConfig(where.config);
-  const next: Config = { ...config, url, connections: { ...config.connections, [host.id]: { token: options.token } } };
+  const next: Config = { ...config, url, connections: { ...config.connections, [host.id]: { token: options.token, ...(options.memory !== undefined && { memory: options.memory }) } } };
   const configChanges = JSON.stringify(next) === JSON.stringify(config) ? [] : [configChange(where.config, host.id)];
   let backups: string[] = [];
   if (!options.dryRun) {

@@ -46,15 +46,15 @@ async function handle(platform: string, event: string, stdin: string, env: Env, 
   const input = host.parse(payload, event as HookEvent);
   if (!input) return;
   // Requests end a little before the deadline, so that a failed one is still handled.
-  const client = new MemoryClient({ ...connection, platform: host.id, timeoutMs: Math.max(50, deadline - Date.now() - 100) });
-  const run = new Run(host, payload, input, new Session(host.id, input.session, env), client, env, out);
+  const client = new MemoryClient({ url: connection.url, token: connection.token, platform: host.id, timeoutMs: Math.max(50, deadline - Date.now() - 100) });
+  const run = new Run(host, payload, input, new Session(host.id, input.session, env), client, connection.memory, env, out);
   await run[event as HookEvent]();
 }
 
 class Run {
   constructor(
     private readonly host: Host, private readonly payload: Payload, private readonly input: HookInput,
-    private readonly session: Session, private readonly client: MemoryClient, private readonly env: Env, private readonly out: { text: string },
+    private readonly session: Session, private readonly client: MemoryClient, private readonly memory: string, private readonly env: Env, private readonly out: { text: string },
   ) {}
 
   async start(): Promise<void> {
@@ -131,7 +131,7 @@ class Run {
         user, assistant, at: turn?.at ?? new Date().toISOString(), project: this.project(),
         external: Boolean(turn?.external || input.external || session.external || seen.external),
       };
-      enqueue(host.id, event, this.env);
+      enqueue(host.id, this.memory, event, this.env);
     }
     if (turn) {
       turn.done = true;
@@ -148,7 +148,7 @@ class Run {
   }
 
   private project(): string | undefined { return projectName(this.input.cwd); }
-  private flush(): Promise<void> { return flush(this.host.id, this.client, this.env); }
+  private flush(): Promise<void> { return flush(this.host.id, this.memory, this.client, this.env); }
 
   private print(inject: (context: string, payload: Payload) => unknown, text: string): void {
     const output = text ? inject(fit(text, this.host.maxChars), this.payload) : undefined;

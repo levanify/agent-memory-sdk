@@ -99,7 +99,11 @@ async function main(): Promise<void> {
       console.log(`Server     ${config.url} ${up ? '(running)' : '(not reachable)'}`);
       console.log(`Connected  ${Object.keys(config.connections ?? {}).join(', ') || 'no agents yet'}`);
       const { backlog } = await import('./adapters/spool.js');
-      for (const b of backlog(HOST_IDS, env)) console.log(`Waiting    ${b.platform}: ${b.turns} ${b.turns === 1 ? 'turn' : 'turns'} not sent yet${up && b.turns > 5 ? `; if this does not shrink, run "agent-memory connect ${b.platform}" again` : ''}`);
+      const count = (n: number) => `${n} ${n === 1 ? 'turn' : 'turns'}`;
+      for (const b of backlog(HOST_IDS, env)) {
+        if (b.turns) console.log(`Waiting    ${b.platform}: ${count(b.turns)} not sent yet${up && b.turns > 5 ? `; if this does not shrink, run "agent-memory connect ${b.platform}" again` : ''}`);
+        if (b.held) console.log(`           ${b.platform}: ${count(b.held)} kept back, because ${b.held === 1 ? 'it was' : 'they were'} meant for another memory. Connect that one again to send ${b.held === 1 ? 'it' : 'them'}.`);
+      }
       if (!up) { process.exitCode = 1; return; }
       if (!local.ownerKeyInUse(env)) return void console.log(`Stored     sign in at ${config.url} to see it`);
       const s = await (await client()).stats();
@@ -150,7 +154,9 @@ async function main(): Promise<void> {
           if (me.channel !== 'hook' || !me.scopes.includes('write')) throw new Error(`This cannot save what you do in ${hostFor(platform)!.name}. Make a key that may read and change memory, on the page that the dashboard links under Connections.`);
           if (me.platform !== platform) throw new Error(`This key is in use for ${me.platform}. Give each agent a key of its own, so that you can tell apart what they wrote.`);
         }
-        return report(connect(platform, { ...where, url, token }), flags['dry-run']);
+        // Somebody alone on a server has one key and one memory, and the key tells it.
+        const memory = me.person && me.organizations ? `${url} ${me.person} ${me.organization ?? ''}` : undefined;
+        return report(connect(platform, { ...where, url, token, memory }), flags['dry-run']);
       }
       if (!config.url) throw new Error('Run "agent-memory start" first, or "agent-memory login <url>".');
       // Check the platform's files before asking the server for anything.
@@ -209,7 +215,7 @@ async function main(): Promise<void> {
       }
       if (process.stderr.isTTY) process.stderr.write('\n');
       console.log(`Read ${stats.files} files: ${stats.events} turns, ${stats.facts} facts.`);
-      if (c) console.log(`Stored ${total.stored} new turns and ${total.facts} facts; ${total.duplicates} turns were already there${total.erased ? `; ${total.erased} stay erased` : ''}.`);
+      if (c) console.log(`Stored ${total.stored} new turns and ${total.facts} facts; ${total.duplicates} turns were already there${total.erased ? `; ${total.erased} stay erased or forgotten` : ''}.`);
       for (const [reason, n] of Object.entries(stats.skipped)) console.log(`Skipped ${n}: ${reason}`);
       return;
     }

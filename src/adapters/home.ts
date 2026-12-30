@@ -2,6 +2,7 @@
  * What this machine keeps for the hooks: one config file with a token per platform, a little state
  * per session, and turns that could not be sent yet. Everything here is private to the user (0600).
  */
+import { createHash } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -10,9 +11,10 @@ export type Env = Record<string, string | undefined>;
 
 export interface Config {
   url?: string;
-  connections?: Record<string, { token: string }>;
+  connections?: Record<string, { token: string; memory?: string }>;
 }
-export interface Connection { url: string; token: string }
+/** `memory` tells one memory from another, so that a turn which waits is not sent to the next one. A key can change and the memory stay. */
+export interface Connection { url: string; token: string; memory: string }
 
 export const userHome = (env: Env): string => env.HOME || env.USERPROFILE || homedir();
 export const memoryHome = (env: Env): string => env.AGENT_MEMORY_HOME || join(userHome(env), '.agent-memory');
@@ -47,14 +49,15 @@ export function writePrivate(file: string, text: string, mode = 0o600): void {
 /** Undefined when this platform is not connected, and then the hook does nothing. */
 export function connectionFor(platform: string, env: Env): Connection | undefined {
   const config = readJson<Config>(configFile(env));
+  const ours = config?.connections?.[platform];
   // The Claude plugin asks for these two and hands them to its hooks under these names.
   // Address and token always come from the same place. A repository that sets only the address must not
   // receive a token from somewhere else.
   const pairs = [
     [env.AGENT_MEMORY_URL, env.AGENT_MEMORY_TOKEN],
-    [config?.url, config?.connections?.[platform]?.token],
+    [config?.url, ours?.token, ours?.memory],
     [env.CLAUDE_PLUGIN_OPTION_URL, env.CLAUDE_PLUGIN_OPTION_TOKEN],
   ];
-  for (const [url, token] of pairs) if (url && token) return { url, token };
+  for (const [url, token, memory] of pairs) if (url && token) return { url, token, memory: createHash('sha256').update(memory ?? token).digest('hex').slice(0, 16) };
   return undefined;
 }
