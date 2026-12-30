@@ -5,8 +5,8 @@
  * for, because the computer may be connected to another one before the turn could be sent.
  */
 import { createHash } from 'node:crypto';
-import { readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
-import { join } from 'node:path';
+import { readdirSync, readFileSync, renameSync, rmSync, statSync } from 'node:fs';
+import { basename, join } from 'node:path';
 import type { EventInput } from '../types.js';
 import { type MemoryClient, MemoryHttpError } from '../client/index.js';
 import { connectionFor, memoryHome, writePrivate, type Env } from './home.js';
@@ -34,13 +34,31 @@ export function enqueue(platform: string, memory: string, event: EventInput, env
   for (const file of files.slice(0, Math.max(0, files.length - MAX_WAITING))) rmSync(file, { force: true });
 }
 
-/** How many turns wait, per platform. A few are on their way; many mean that a hook cannot deliver them. `held` ones are for a memory that is not connected now. */
-export function backlog(platforms: readonly string[], env: Env): { platform: string; turns: number; held: number }[] {
+/**
+ * The same memory has another name now. The old name stays at the end of each file, so that none takes the place of one
+ * that is there already; the server keeps the whole of a turn that it gets twice. Doing this again moves what is left.
+ */
+export function moveWaiting(platform: string, from: string, to: string, env: Env): void {
+  if (from === to) return;
+  for (const file of waiting(`${platform}.${from}`, env)) {
+    const rest = basename(file, '.json').slice(`${platform}.${from}.`.length);
+    // A hook may have sent and deleted it meanwhile.
+    try { renameSync(file, join(dir(env), `${platform}.${to}.${rest}.${from}.json`)); } catch (e) { if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e; }
+  }
+}
+
+/**
+ * How many turns wait, per platform. A few are on their way; many mean that a hook cannot deliver them. `held` ones are for a
+ * memory that is not connected now. `old` ones were written before 0.9 and do not say for which memory they are.
+ */
+export function backlog(platforms: readonly string[], env: Env): { platform: string; turns: number; held: number; old: number }[] {
   return platforms.map((platform) => {
     const memory = connectionFor(platform, env)?.memory;
     const turns = memory ? waiting(`${platform}.${memory}`, env).length : 0;
-    return { platform, turns, held: waiting(platform, env).length - turns };
-  }).filter((b) => b.turns + b.held > 0);
+    const all = waiting(platform, env);
+    const old = all.filter((file) => basename(file).split('.').length === 3).length;
+    return { platform, turns, held: all.length - turns - old, old };
+  }).filter((b) => b.turns + b.held + b.old > 0);
 }
 
 export async function flush(platform: string, memory: string, client: MemoryClient, env: Env): Promise<void> {

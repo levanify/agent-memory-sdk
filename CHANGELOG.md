@@ -29,8 +29,9 @@ The newest version first. A release takes its notes from here. Earlier notes are
   too stays, and what was drawn from its turns together with those of others is drawn again without them. Unmute it, and its
   changes count again. What it had forgotten stays forgotten.
 - **Turns that wait are sent only to the memory they were meant for.** After connecting to another server they used to go
-  there. `agent-memory status` says how many are kept back. Turns that were waiting before this version do not say where
-  they belong and are not sent; import the conversations of that agent to get them.
+  there. `agent-memory status` says how many are kept back. Connecting again with the same key keeps them on their way.
+  Turns that were waiting before this version do not say where they belong and are not sent, also not by connecting again;
+  import the conversations of that agent to get them.
 - **An error no longer repeats your words** in a failed export or in what the dashboard says about distilling.
 - **An agent that may only write learns nothing from it.** It gets back what it sent, and can no longer replace or forget.
 - **You need Node 26.** The container image has it already.

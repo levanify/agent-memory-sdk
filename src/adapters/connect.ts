@@ -4,8 +4,9 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { apply, plan, repositoryOf, type Edit, type FileChange } from './edits.js';
-import { configFile, readConfig, saveConfig, type Config, type Env } from './home.js';
+import { configFile, memoryName, readConfig, saveConfig, type Config, type Env } from './home.js';
 import { HOOK_EVENTS, HOSTS, hostFor, mcpUrl, type ConnectContext, type Host, type HostId } from './hosts/index.js';
+import { moveWaiting } from './spool.js';
 import { INSTRUCTIONS_SNIPPET, MCP_ONLY, type McpOnlyId } from './mcp-only.js';
 
 export type { FileChange } from './edits.js';
@@ -59,6 +60,12 @@ export function connect(platform: string, options: ConnectOptions): ConnectResul
   const configChanges = JSON.stringify(next) === JSON.stringify(config) ? [] : [configChange(where.config, host.id)];
   let backups: string[] = [];
   if (!options.dryRun) {
+    const before = config.connections?.[host.id];
+    if (before?.token === options.token && config.url === url) {
+      // The same key opens the same memory, so what waits goes along. First, because a second try still finds the old name in
+      // the config. And always from the name of the key, under which a hook that began earlier may have written since.
+      for (const old of new Set([memoryName(before.token, before.memory), memoryName(before.token)])) moveWaiting(host.id, old, memoryName(options.token, options.memory), where.env);
+    }
     if (configChanges.length) saveConfig(where.config, next);
     backups = apply(changes);
   }
@@ -125,7 +132,7 @@ function checkUrl(url: string): string {
   return url.replace(/\/+$/, '');
 }
 
-const locate = ({ home }: DisconnectOptions) => ({ config: configFile(envFor(home)) });
+const locate = ({ home }: DisconnectOptions) => ({ config: configFile(envFor(home)), env: envFor(home) });
 /** A caller that names a home gets exactly that home, whatever this process's variables say. */
 const envFor = (home: string | undefined): Env => (home ? { HOME: home } : process.env);
 

@@ -99,10 +99,14 @@ async function main(): Promise<void> {
       console.log(`Server     ${config.url} ${up ? '(running)' : '(not reachable)'}`);
       console.log(`Connected  ${Object.keys(config.connections ?? {}).join(', ') || 'no agents yet'}`);
       const { backlog } = await import('./adapters/spool.js');
+      const { importers } = await import('./importers/index.js');
+      const { memoryHome } = await import('./adapters/home.js');
       const count = (n: number) => `${n} ${n === 1 ? 'turn' : 'turns'}`;
       for (const b of backlog(HOST_IDS, env)) {
         if (b.turns) console.log(`Waiting    ${b.platform}: ${count(b.turns)} not sent yet${up && b.turns > 5 ? `; if this does not shrink, run "agent-memory connect ${b.platform}" again` : ''}`);
         if (b.held) console.log(`           ${b.platform}: ${count(b.held)} kept back, because ${b.held === 1 ? 'it was' : 'they were'} meant for another memory. Connect that one again to send ${b.held === 1 ? 'it' : 'them'}.`);
+        // Connecting again cannot help these: nothing says where they belong.
+        if (b.old) console.log(`           ${b.platform}: ${count(b.old)} from before version 0.9 cannot be sent. ${Object.hasOwn(importers, b.platform) ? `Run "agent-memory import ${b.platform}" to get those conversations, then delete the files` : 'The files are'} ${b.platform}.<id>.json in ${join(memoryHome(env), 'spool')}.`);
       }
       if (!up) { process.exitCode = 1; return; }
       if (!local.ownerKeyInUse(env)) return void console.log(`Stored     sign in at ${config.url} to see it`);

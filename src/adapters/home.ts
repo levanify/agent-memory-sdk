@@ -16,6 +16,9 @@ export interface Config {
 /** `memory` tells one memory from another, so that a turn which waits is not sent to the next one. A key can change and the memory stay. */
 export interface Connection { url: string; token: string; memory: string }
 
+/** The name of a memory in the names of files. Where the server did not say which one it is, the key tells. */
+export const memoryName = (token: string, memory?: string): string => createHash('sha256').update(memory ?? token).digest('hex').slice(0, 16);
+
 export const userHome = (env: Env): string => env.HOME || env.USERPROFILE || homedir();
 export const memoryHome = (env: Env): string => env.AGENT_MEMORY_HOME || join(userHome(env), '.agent-memory');
 
@@ -58,6 +61,6 @@ export function connectionFor(platform: string, env: Env): Connection | undefine
     [config?.url, ours?.token, ours?.memory],
     [env.CLAUDE_PLUGIN_OPTION_URL, env.CLAUDE_PLUGIN_OPTION_TOKEN],
   ];
-  for (const [url, token, memory] of pairs) if (url && token) return { url, token, memory: createHash('sha256').update(memory ?? token).digest('hex').slice(0, 16) };
+  for (const [url, token, memory] of pairs) if (url && token) return { url, token, memory: memoryName(token, memory) };
   return undefined;
 }

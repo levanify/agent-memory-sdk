@@ -297,7 +297,7 @@ it('sends a turn that waits only to the memory it was meant for, also with a new
   connect('codex', { url: second.url, token: 'key-2', memory: 'at-work', home });
   await say('two');
   expect(got(second)).toEqual(['two/two']);
-  expect(backlog(['codex'], env)).toEqual([{ platform: 'codex', turns: 0, held: 1 }]);
+  expect(backlog(['codex'], env)).toEqual([{ platform: 'codex', turns: 0, held: 1, old: 0 }]);
   // Another key of the same memory. A turn from before this was written down waits for nobody that is known.
   first.mode = 'ok';
   writeFileSync(join(memory(), 'spool/codex.old.json'), JSON.stringify({ session: 's', turn: 'old', user: 'x' }));

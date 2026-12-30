@@ -32,7 +32,7 @@ agent-memory login https://memory.example.com
 agent-memory connect claude-code
 ```
 
-A computer that should not hold the owner key gets only the key for agents, which the dashboard shows: `agent-memory connect codex --url https://memory.example.com` asks for it. All your agents share that one key. Apps that insist on signing in, such as ChatGPT and Claude, cannot use such a server.
+A computer that should not hold the owner key gets only the key for agents, which the dashboard shows: `agent-memory connect codex --url https://memory.example.com` asks for it. All your agents share that one key. If it changes, turns that still wait on a computer under the old key are held there and not sent, because on such a server only the key says whose memory it is. Apps that insist on signing in, such as ChatGPT and Claude, cannot use such a server.
 
 **Several people, or chat apps.** Run [Agent Access](https://github.com/levanify/agent-access-sdk), [connect this server to it](../README.md#set-up-agent-access), and set the three values it gives you:
 
