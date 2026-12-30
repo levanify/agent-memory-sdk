@@ -4,13 +4,8 @@
  * MCP: https://code.claude.com/docs/en/mcp
  */
 import { join } from 'node:path';
+import { claudeTurn, machineMade } from '../../turns.js';
 import { additionalContext, headersOf, inHome, isOwnTool, mcpServer, mcpUrl, nestedHooks, obj, str, textOf, type Host } from './types.js';
-
-/**
- * Claude Code also submits prompts of its own: a subagent reporting back, a message from another
- * session. The docs say so but not how to tell; these opening tags are what it was seen to send.
- */
-const MACHINE_MADE = /^\s*<(task-notification|cross-session-message|teammate-message)\b/;
 
 export const claudeCode: Host = {
   id: 'claude-code',
@@ -31,9 +26,13 @@ export const claudeCode: Host = {
     if (event === 'tool') return isOwnTool(str(p.tool_name) ?? '') ? null : { session };
     if (p.agent_id) return null;
     const prompt = str(p.prompt);
-    const machine = prompt !== undefined && MACHINE_MADE.test(prompt);
-    // prompt_id is left out: the docs do not promise that it is already the new one at UserPromptSubmit.
-    return { session, cwd: str(p.cwd), prompt: machine ? '' : prompt, external: machine, assistant: str(p.last_assistant_message), transcript: str(p.transcript_path) };
+    const machine = prompt !== undefined && machineMade(prompt);
+    return {
+      session,
+      // Only at the end: the docs do not promise that it is already the new one at UserPromptSubmit.
+      name: event === 'stop' ? claudeTurn(p) : undefined,
+      cwd: str(p.cwd), prompt: machine ? '' : prompt, external: machine, assistant: str(p.last_assistant_message), transcript: str(p.transcript_path),
+    };
   },
   inject: { start: additionalContext('SessionStart'), prompt: additionalContext('UserPromptSubmit') },
   transcript: {

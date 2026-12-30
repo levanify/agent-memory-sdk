@@ -4,7 +4,7 @@
   "plugins": ["typescript", "import"],
   "options": { "typeAware": true },
   "categories": { "correctness": "off" },
-  "ignorePatterns": ["dist", "web"],
+  "ignorePatterns": ["dist"],
   "rules": {
     "typescript/no-floating-promises": "error",
     "typescript/no-misused-promises": "error",
@@ -30,6 +30,7 @@
     { "files": ["src/client/**"], "rules": { "eslint/no-restricted-imports": ["error", { "patterns": [{ "group": ["*", "!../types.js"], "message": "The client library depends on nothing but ../types.js, and on that only for types." }] }] } },
     { "files": ["src/importers/**"], "rules": { "eslint/no-restricted-imports": ["error", { "patterns": [{ "group": ["../core/**", "../server/**", "../adapters/**", "../client/**", "../cli/**"], "message": "An importer reads files and yields turns. It does not store them." }] }] } },
     { "files": ["src/adapters/**"], "rules": { "eslint/no-restricted-imports": ["error", { "patterns": [{ "group": ["../core/**", "../server/**", "../importers/**", "../cli/**", "../cli.js", "../../core/**", "../../server/**", "../../importers/**", "../../cli/**"], "message": "Hooks load before every prompt and talk to the server over HTTP. Loading the server's code would slow each one." }] }] } },
+    { "files": ["web/**"], "rules": { "typescript/restrict-template-expressions": "off", "typescript/no-unnecessary-condition": "off" } },
     // Tests look into JSON of other programs, and hand async functions to node:http.
     { "files": ["tests/**"], "rules": { "typescript/no-explicit-any": "off", "typescript/no-misused-promises": "off", "typescript/switch-exhaustiveness-check": "off", "typescript/no-unnecessary-condition": "off", "typescript/restrict-template-expressions": "off" } }
   ]

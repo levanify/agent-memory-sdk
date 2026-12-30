@@ -63,7 +63,7 @@ function showFrame(me) {
         Object.entries(VIEWS).map(([view, { title }]) => h('a', { href: buildRoute(view), 'data-view': view }, title))),
       memoryChoice(me)),
     main);
-  showView(false);
+  void showView(false);
 }
 
 async function showView(moveFocus = true) {
@@ -89,7 +89,7 @@ async function showView(moveFocus = true) {
 }
 
 session.onSignedOut = showDoor;
-addEventListener('hashchange', () => showView());
+addEventListener('hashchange', () => void showView());
 
 async function start() {
   chosen.organization = localStorage.getItem(CHOICE) || null;
@@ -104,4 +104,4 @@ async function start() {
     } else fill(app, h('main', { class: 'alone' }, h('h1', null, 'Agent memory'), problem(error, start)));
   }
 }
-start();
+void start();

@@ -6,21 +6,23 @@ import { DEFAULT_PRICE, DistillWorker, type DistillOptions, type DistillResult }
 import { Memory } from './engine.js';
 import { builtIn, embedRows } from './meaning.js';
 import { distillerFrom, embedderFrom, type Distiller, type Embedder, type Reranker } from './models.js';
+import { forLog } from './problem.js';
 import type { Directory } from './whose.js';
 
 export interface ServiceOptions {
-  database: string;
+  /** Where it is, or one that is open already. */
+  database: string | Db;
   /** See core/models.ts for the forms. Unset: no distilling. */
-  distiller?: Distiller | string;
-  embedder?: Embedder | string;
+  distiller?: Distiller | string | undefined;
+  embedder?: Embedder | string | undefined;
   /** Reads the best results of a search again. See core/cross-encoder.ts for the one that runs on this machine. Unset: none. */
-  reranker?: Reranker;
+  reranker?: Reranker | undefined;
   /** Model tokens one memory may spend per month; null for no limit. */
-  monthlyTokenLimit?: number | null;
+  monthlyTokenLimit?: number | null | undefined;
   /** Says whether somebody still has the memory that work in the background is for, and holds the credits it costs. */
   people: Directory;
   /** Credits for a million model tokens, where work costs credits. */
-  price?: DistillOptions['price'];
+  price?: DistillOptions['price'] | undefined;
 }
 
 export const DEFAULT_MONTHLY_TOKENS = 5_000_000;
@@ -30,8 +32,8 @@ const USERS_AT_ONCE = 4;
 
 export class Service {
   readonly connections: Connections;
-  private timer?: NodeJS.Timeout;
-  private working?: Promise<void>;
+  private timer: NodeJS.Timeout | undefined;
+  private working: Promise<void> | undefined;
 
   private constructor(readonly db: Db, private readonly distiller: Distiller | null, private readonly embedder: Embedder, private readonly reranker: Reranker | null, private readonly distilling: DistillOptions) {
     this.connections = new Connections(db);
@@ -40,12 +42,14 @@ export class Service {
   static async open(o: ServiceOptions): Promise<Service> {
     const distiller = typeof o.distiller === 'object' ? o.distiller : distillerFrom(o.distiller);
     const embedder = typeof o.embedder === 'object' ? o.embedder : embedderFrom(o.embedder) ?? builtIn;
-    const db = await openDb(o.database);
+    const db = typeof o.database === 'string' ? await openDb(o.database) : o.database;
     // Vectors from different models cannot be compared, so a change of model starts them over.
     for (const t of ['events', 'facts']) await db.admin.query(`update ${t} set embedding = null, embedding_model = null where embedding_model <> $1`, [embedder.name]);
-    return new Service(db, distiller, embedder, o.reranker ?? null, {
+    const service = new Service(db, distiller, embedder, o.reranker ?? null, {
       people: o.people, price: o.price ?? DEFAULT_PRICE, monthlyTokenLimit: o.monthlyTokenLimit === undefined ? DEFAULT_MONTHLY_TOKENS : o.monthlyTokenLimit,
     });
+    await service.connections.settleAll();
+    return service;
   }
 
   memory(who: Principal): Memory { return new Memory(this.db, { embedder: this.embedder, reranker: this.reranker }, who); }
@@ -59,7 +63,7 @@ export class Service {
   /** Run the background work. Any number of processes may do this at once; the database keeps them apart. */
   startWorker(log: (message: string) => void): void {
     const work = () => {
-      this.working ??= this.tick(log).catch((e: Error) => log(`background work failed: ${e.message}`)).finally(() => { this.working = undefined; });
+      this.working ??= this.tick(log).catch((e: Error) => log(`background work failed: ${forLog(e)}`)).finally(() => { this.working = undefined; });
     };
     // At once: after an upgrade there may be a whole history to give vectors to.
     work();
@@ -68,13 +72,13 @@ export class Service {
   }
 
   async tick(log: (message: string) => void = () => {}): Promise<void> {
-    await this.embedPending().catch((e: Error) => log(`embedding failed, will retry: ${e.message}`));
+    await this.embedPending().catch((e: Error) => log(`embedding failed, will retry: ${forLog(e)}`));
     const worker = this.worker();
     if (!worker) return;
     const users = await worker.due();
     await Promise.all(Array.from({ length: USERS_AT_ONCE }, async () => {
       for (let u = users.shift(); u; u = users.shift()) {
-        const r = await worker.run(u).catch((e: Error) => { log(`distilling failed for user ${u}, will retry: ${e.message}`); return null; });
+        const r = await worker.run(u).catch((e: Error) => { log(`distilling failed for user ${u}, will retry: ${forLog(e)}`); return null; });
         if (r?.events) log(`distilled ${r.events} turns into ${r.facts} facts for user ${u}`);
       }
     }));

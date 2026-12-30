@@ -219,7 +219,7 @@ export interface IngestResult {
   stored: number;
   /** Already known: same turn sent again, or the same text captured twice. */
   duplicates: number;
-  /** Turns the user erased earlier. They stay erased. */
+  /** Turns the user erased earlier, and facts of an import that they erased, forgot or replaced. They stay away. */
   erased: number;
 }
 
@@ -246,6 +246,8 @@ export interface Client {
 /** Who is asking, and which memory answers. */
 export interface Me {
   name: string;
+  /** The id of the person in Agent Access. Servers before 0.9 do not say. */
+  person?: string;
   role: Role;
   channel: Channel;
   scopes: Scope[];

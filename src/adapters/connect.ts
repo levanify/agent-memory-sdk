@@ -4,8 +4,9 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { apply, plan, repositoryOf, type Edit, type FileChange } from './edits.js';
-import { configFile, readConfig, saveConfig, type Config, type Env } from './home.js';
+import { configFile, memoryName, readConfig, saveConfig, type Config, type Env } from './home.js';
 import { HOOK_EVENTS, HOSTS, hostFor, mcpUrl, type ConnectContext, type Host, type HostId } from './hosts/index.js';
+import { moveWaiting } from './spool.js';
 import { INSTRUCTIONS_SNIPPET, MCP_ONLY, type McpOnlyId } from './mcp-only.js';
 
 export type { FileChange } from './edits.js';
@@ -14,20 +15,22 @@ export const PLATFORMS = [...Object.keys(HOSTS), ...Object.keys(MCP_ONLY)] as Pl
 
 export interface DisconnectOptions {
   /** `project` writes the hooks and the skill into `dir` instead, for one repository. Never the token. */
-  scope?: 'user' | 'project';
+  scope?: 'user' | 'project' | undefined;
   /** The project folder. Defaults to the current one. */
-  dir?: string;
+  dir?: string | undefined;
   /** Report what would change and write nothing. */
-  dryRun?: boolean;
+  dryRun?: boolean | undefined;
   /** The user's home folder, for tests. */
-  home?: string;
+  home?: string | undefined;
 }
 export interface ConnectOptions extends DisconnectOptions {
   url: string;
   /** The agent's key. Required for platforms with hooks; the others sign in themselves. */
-  token?: string;
+  token?: string | undefined;
+  /** Which memory the key opens, if the server says. Another key of the same memory then gets the turns that wait. */
+  memory?: string | undefined;
   /** How to start this program. Defaults to `agent-memory`, found on the PATH. */
-  command?: string;
+  command?: string | undefined;
 }
 
 export interface ConnectResult {
@@ -53,10 +56,16 @@ export function connect(platform: string, options: ConnectOptions): ConnectResul
   const context = contextFor(host, options, url, options.token);
   const changes = plan([...host.edits(context), skillFor(host, context)], 'add', isOurs(host.id));
   const config: Config = readConfig(where.config);
-  const next: Config = { ...config, url, connections: { ...config.connections, [host.id]: { token: options.token } } };
+  const next: Config = { ...config, url, connections: { ...config.connections, [host.id]: { token: options.token, ...(options.memory !== undefined && { memory: options.memory }) } } };
   const configChanges = JSON.stringify(next) === JSON.stringify(config) ? [] : [configChange(where.config, host.id)];
   let backups: string[] = [];
   if (!options.dryRun) {
+    const before = config.connections?.[host.id];
+    if (before?.token === options.token && config.url === url) {
+      // The same key opens the same memory, so what waits goes along. First, because a second try still finds the old name in
+      // the config. And always from the name of the key, under which a hook that began earlier may have written since.
+      for (const old of new Set([memoryName(before.token, before.memory), memoryName(before.token)])) moveWaiting(host.id, old, memoryName(options.token, options.memory), where.env);
+    }
     if (configChanges.length) saveConfig(where.config, next);
     backups = apply(changes);
   }
@@ -123,11 +132,11 @@ function checkUrl(url: string): string {
   return url.replace(/\/+$/, '');
 }
 
-const locate = ({ home }: DisconnectOptions) => ({ config: configFile(envFor(home)) });
+const locate = ({ home }: DisconnectOptions) => ({ config: configFile(envFor(home)), env: envFor(home) });
 /** A caller that names a home gets exactly that home, whatever this process's variables say. */
 const envFor = (home: string | undefined): Env => (home ? { HOME: home } : process.env);
 
-function contextFor(host: Host, options: DisconnectOptions & { command?: string }, url: string, token: string): ConnectContext {
+function contextFor(host: Host, options: DisconnectOptions & { command?: string | undefined }, url: string, token: string): ConnectContext {
   const scope = options.scope ?? 'user';
   const program = options.command ?? (host.bareEnvironment ? `"${process.execPath}" "${fileURLToPath(new URL('../cli.js', import.meta.url))}"` : 'agent-memory');
   return {

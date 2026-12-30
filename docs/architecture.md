@@ -9,7 +9,7 @@ src/server/       HTTP and MCP, and who is calling. No rules about memory.
 src/adapters/     what is installed into each agent, and the hook it runs
 src/client/       library for your own agent
 src/importers/    readers for old histories
-web/              the dashboard: plain files, no build step
+web/              the dashboard, and the panel for chat apps: plain files, no build step
 ```
 
 Imports go one way, and `pnpm run lint` refuses the others. `types.ts` imports nothing of ours. `core/` does not know HTTP. `server/` uses `core/`. `client/` depends on nothing but types, because hooks load it before every prompt. `adapters/` and `importers/` use the client or plain data, never the engine.
@@ -26,6 +26,7 @@ distill.ts     turns into facts, in the background
 service.ts     wires the above together
 whose.ts       whose memory it is, and the one rule for who gets to it; connections.ts keeps what an agent may see there
 schema.ts      migrations; db.ts runs them, on a server or embedded
+problem.ts     what went wrong, for the person and for the log
 ```
 
 Input is checked once, against a schema in `types.ts` that the server, the client library and the engine share.
@@ -105,6 +106,10 @@ Within one person, each connection writes to one **space** and reads the spaces 
 ## Erasing
 
 Erasing a turn removes it, every fact resting on it, and those facts' vectors and history. Facts that also rested on other turns can be written again from those. A key and a hash without content remain, so a late retry or an import cannot bring it back. The receipt names the connections that may already have read it, because what an agent has seen cannot be recalled. A fact that was replaced stays closed even if what replaced it is erased, since nobody has said it is true again; the user can restore it. Backups keep their copy until they expire.
+
+One file, `src/core/gone.ts`, knows what is gone, and every way in asks it: a hook, an import, an export put back, and the model that reads turns again. Erasing a conversation marks the conversation up to that moment too, because an import may find turns in it that never arrived. An import also leaves out a fact that was forgotten, or replaced later than the file says. Whoever says it again in person means it, and the mark goes.
+
+Muting a connection hides what it wrote. `src/core/muting.ts` also undoes what it did to others: a fact that only it had replaced is believed again, a fact that somebody else said too becomes theirs, and one that rests on its turns and on those of others is drawn again from the others. Unmuting turns all of that around.
 
 ## Left out on purpose
 

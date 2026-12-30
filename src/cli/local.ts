@@ -20,11 +20,11 @@ const SETTINGS = {
   openaiUrl: 'OPENAI_BASE_URL', openaiEmbedUrl: 'OPENAI_EMBED_BASE_URL', anthropicUrl: 'ANTHROPIC_BASE_URL',
 } as const;
 type Setting = keyof typeof SETTINGS;
-type Settings = Partial<Record<Setting, string>>;
+type Settings = { [name in Setting]?: string | undefined };
 const NAMES = Object.keys(SETTINGS) as Setting[];
 /** `start` has options for these. */
 const OPTIONS = ['llm', 'embed', 'rerank'] as const satisfies Setting[];
-export type StartOptions = Pick<Settings, (typeof OPTIONS)[number]> & { port?: number };
+export type StartOptions = Pick<Settings, (typeof OPTIONS)[number]> & { port?: number | undefined };
 
 const pick = (names: readonly Setting[], value: (name: Setting) => string | undefined): Settings =>
   Object.fromEntries(names.flatMap((n) => { const v = value(n); return v === undefined ? [] : [[n, v]]; }));

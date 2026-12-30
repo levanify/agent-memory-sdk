@@ -8,6 +8,7 @@
  */
 import { spawn } from 'node:child_process';
 import { z } from 'zod';
+import { Problem } from './problem.js';
 
 export interface Usage { inputTokens: number; outputTokens: number }
 export interface Completion extends Usage { json: unknown }
@@ -32,7 +33,7 @@ export interface Reranker {
 }
 
 /** The model answered, but not usefully: refused, cut off or not JSON. Asking again the same way will not help. */
-export class UnusableAnswer extends Error implements Usage {
+export class UnusableAnswer extends Problem implements Usage {
   override name = 'UnusableAnswer';
   readonly inputTokens: number;
   readonly outputTokens: number;
@@ -44,7 +45,7 @@ export class UnusableAnswer extends Error implements Usage {
   }
 }
 /** The provider refused this very input, for example because it is too long. */
-export class RejectedInput extends Error { override name = 'RejectedInput'; }
+export class RejectedInput extends Problem { override name = 'RejectedInput'; }
 
 const MAX_OUTPUT = 8000;
 const TIMEOUT_MS = 180_000;
@@ -87,7 +88,7 @@ function anthropic(model: string, env: NodeJS.ProcessEnv): Distiller {
     name: `anthropic/${model}`,
     complete: async ({ system, user, schema }) => {
       const own = env.ANTHROPIC_BASE_URL?.replace(/\/$/, '');
-      if (!own && !env.ANTHROPIC_API_KEY) throw new Error(noKey('ANTHROPIC'));
+      if (!own && !env.ANTHROPIC_API_KEY) throw new Problem(noKey('ANTHROPIC'));
       const r = await post(`${own || 'https://api.anthropic.com'}/v1/messages`,
         { 'x-api-key': env.ANTHROPIC_API_KEY ?? '', 'anthropic-version': '2026-10-21' },
         { model, max_tokens: MAX_OUTPUT, system, messages: [{ role: 'user', content: user }], output_config: { format: { type: 'json_schema', schema } } },
@@ -109,7 +110,7 @@ const noKey = (provider: 'ANTHROPIC' | 'OPENAI') => `${provider}_API_KEY is not 
 function openaiServer(env: NodeJS.ProcessEnv, use?: 'EMBED'): { url: string; headers: Record<string, string> } {
   const own = (use && env.OPENAI_EMBED_BASE_URL) || env.OPENAI_BASE_URL;
   const key = (use && env.OPENAI_EMBED_API_KEY) || env.OPENAI_API_KEY;
-  if (!own && !key) throw new Error(noKey('OPENAI'));
+  if (!own && !key) throw new Problem(noKey('OPENAI'));
   // Azure reads `api-key`; everyone else reads the bearer token and ignores the other.
   return { url: (own || 'https://api.openai.com/v1').replace(/\/$/, ''), headers: key ? { authorization: `Bearer ${key}`, 'api-key': key } : {} };
 }
@@ -125,7 +126,7 @@ function openai(model: string, env: NodeJS.ProcessEnv): Distiller {
       }, OpenAiAnswer);
       const choice = r.choices[0];
       const usage = { inputTokens: r.usage?.prompt_tokens ?? 0, outputTokens: r.usage?.completion_tokens ?? 0 };
-      if (!choice?.message.content || choice.finish_reason === 'length') throw new UnusableAnswer(choice?.message.refusal ?? `The model stopped early (${choice?.finish_reason}).`, usage);
+      if (!choice?.message.content || choice.finish_reason === 'length') throw new UnusableAnswer(`The model stopped early (${choice?.message.refusal ? 'refusal' : choice?.finish_reason}).`, usage);
       return { json: parseJson(choice.message.content, usage), ...usage };
     },
   };
@@ -145,7 +146,7 @@ function command(line: string): Distiller {
       child.stderr.setEncoding('utf8').on('data', (d) => { err += d; });
       child.on('error', reject);
       child.on('close', (code) => {
-        if (code !== 0) return reject(new Error(`${program} ended with code ${code}: ${err.slice(0, 300)}`));
+        if (code !== 0) return reject(new Problem(`${program} ended with code ${code}`, err.slice(0, 300)));
         try {
           const usage = { inputTokens: Math.ceil(prompt.length / 4), outputTokens: Math.ceil(out.length / 4) };
           resolve({ json: parseJson(out, usage), ...usage });
@@ -177,17 +178,16 @@ const OpenAiVectors = z.object({ data: z.array(z.object({ index: z.number(), emb
 
 async function post<T extends z.ZodType>(url: string, headers: Record<string, string>, body: object, shape: T): Promise<z.output<T>> {
   const res = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body), signal: AbortSignal.timeout(TIMEOUT_MS) });
-  // Name the status and the provider's message; never the request, which holds the user's words.
   if (!res.ok) {
-    const problem = `${new URL(url).host} answered ${res.status}: ${(await res.text()).slice(0, 300)}`;
-    throw [400, 413, 422].includes(res.status) ? new RejectedInput(problem) : new Error(problem);
+    const problem = [`${new URL(url).host} answered ${res.status}`, (await res.text()).slice(0, 300)] as const;
+    throw [400, 413, 422].includes(res.status) ? new RejectedInput(...problem) : new Problem(...problem);
   }
   const text = await res.text();
   let answer: unknown;
   try { answer = JSON.parse(text); } catch { /* Then it is not the shape either. */ }
   const parsed = shape.safeParse(answer);
   if (parsed.success) return parsed.data;
-  // Some servers report a problem with status 200. Their words say what it is, unless they repeat ours.
+  // Some servers report a problem with status 200.
   const said = z.object({ error: z.union([z.string(), z.object({ message: z.string() }).transform((e) => e.message)]) }).safeParse(answer);
-  throw new Error(`${new URL(url).host} gave an answer of an unknown shape${said.success ? `: ${said.data.error.slice(0, 300)}` : ''}.`);
+  throw new Problem(`${new URL(url).host} gave an answer of an unknown shape`, said.success ? said.data.error.slice(0, 300) : '');
 }

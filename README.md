@@ -16,7 +16,7 @@ It works and is tested, but it is new. See [what is proven and what is not](#wha
 
 ## Start
 
-You need Node 22.12 or later.
+You need Node 26 or later.
 
 ```bash
 npm install -g https://github.com/levanify/agent-memory-sdk/releases/latest/download/agent-memory-sdk.tgz

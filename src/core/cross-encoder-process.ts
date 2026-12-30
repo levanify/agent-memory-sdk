@@ -37,13 +37,16 @@ process.on('disconnect', () => process.exit());
 // Ctrl-C reaches both. This one ends with the server.
 process.on('SIGINT', () => {});
 // The server starts another one. A graphics chip that was lost, for example, does not come back in this process.
-process.on('uncaughtException', (e) => { console.error(`reranker: ${e.message}`); process.exit(1); });
+// Once it reads, what went wrong may quote what it was reading, and this goes to the log.
+let reading = false;
+process.on('uncaughtException', (e) => { console.error(`reranker: ${reading ? e.name : e.message}`); process.exit(1); });
 
 const score = await load(JSON.parse(process.argv[2]!) as Setup);
 // The first full batch is slow, as a graphics chip has to be prepared for it. Better now than when someone waits.
 await score({ id: 0, question: 'ready?', passages: Array.from({ length: BATCH }, () => 'word '.repeat(MAX_TOKENS)), until: Infinity });
 let turn: Promise<void> = Promise.resolve();
 process.on('message', (task: Task) => {
+  reading = true;
   turn = turn.then(async () => { process.send!({ id: task.id, scores: await score(task) } satisfies Answer); });
 });
 process.send!('ready');

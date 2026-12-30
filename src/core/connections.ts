@@ -2,6 +2,8 @@
 import { randomUUID } from 'node:crypto';
 import { ClientChange, DEFAULT_SPACE, MemoryError, type Channel, type Client, type Role, type Scope } from '../types.js';
 import type { Db } from './db.js';
+import { oneWriter } from './facts.js';
+import { settleMuted } from './muting.js';
 import type { Whose } from './whose.js';
 
 /** Who is asking. Everything the engine allows or refuses follows from this. */
@@ -71,7 +73,17 @@ export class Connections {
        where user_id = $1 and id::text = $2 and agent is not null returning *`,
       [userId, id, change.name ?? null, change.writeSpace ?? null, change.readSpaces ?? null, change.muted ?? null]);
     if (!rows[0]) throw new MemoryError('not_found', 'No such connection.');
+    if (change.muted !== undefined) await this.settle(userId, change.muted ? id : null);
     return toClient(rows[0]);
+  }
+
+  /** Memories in which somebody is muted, brought to what muting means now. Older versions left more behind. */
+  async settleAll(): Promise<void> {
+    for (const { user_id } of (await this.db.admin.query<{ user_id: string }>('select distinct user_id from clients where muted_at is not null')).rows) await this.settle(user_id);
+  }
+  private async settle(userId: string, added: string | null = null): Promise<void> {
+    const muted = (await this.db.admin.query<{ id: string }>('select id::text from clients where user_id = $1 and muted_at is not null', [userId])).rows.map((r) => r.id);
+    await this.db.asUser(userId, async (sql) => { await oneWriter(sql, userId); await settleMuted(sql, userId, muted, added); });
   }
 
   /** Everything in one memory, gone. The foreign keys take it with them. */

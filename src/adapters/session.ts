@@ -11,11 +11,11 @@ export interface Turn {
   /** Kept after the turn ended, because a host may report the end of one turn twice. */
   done: boolean;
   /** Ended, but background work may bring the agent back to the same prompt. */
-  unfinished?: boolean;
+  unfinished?: boolean | undefined;
   /** The answer, on hosts that report it before the turn ends. */
-  assistant?: string;
+  assistant?: string | undefined;
   /** Known from the start to carry words the user did not write. */
-  external?: boolean;
+  external?: boolean | undefined;
 }
 export interface SessionState { shown: string[]; turn?: Turn }
 

@@ -12,16 +12,16 @@ export type * from '../types.js';
 export interface MemoryClientOptions {
   url: string;
   /** Key of an agent. */
-  token?: string;
+  token?: string | undefined;
   /** What the agent is, such as "codex". It counts the first time the agent comes. */
-  platform?: string;
+  platform?: string | undefined;
   /** Instead of a token: the cookie of somebody who signed in, for what only the user may do. See `signIn`. */
-  session?: string;
+  session?: string | undefined;
   /** With a session: the organization whose memory this is about. Without it, the person's own. */
-  organization?: string;
+  organization?: string | undefined;
   fetch?: typeof fetch;
   /** Per request. */
-  timeoutMs?: number;
+  timeoutMs?: number | undefined;
 }
 
 /** The server said no. A server that could not be reached throws whatever fetch throws. */
@@ -139,9 +139,9 @@ function search(query: Query): string {
 export interface ConversationOptions {
   /** Your own id for this conversation. */
   session: string;
-  project?: string;
+  project?: string | undefined;
   /** Memory never breaks the loop: a failure means no context, or a turn not saved, and is reported here. */
-  onError?: (error: unknown) => void;
+  onError?: ((error: unknown) => void) | undefined;
 }
 
 /**

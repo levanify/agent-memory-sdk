@@ -4,19 +4,20 @@
  * connections are muted.
  */
 import {
-  BriefQuery, EventInput, FactChange, FactInput, MAX_FACT_CHARS, MemoryError, RecallQuery, SavedRecord, TRUST,
+  BriefQuery, EventInput, FactChange, FactInput, MemoryError, RecallQuery, SavedRecord, TRUST, trustName,
   type BriefResult, type ErasureReceipt, type EventRecord, type Fact, type FactsQuery, type ImportResult, type IngestResult, type Item,
   type PageQuery, type RecallResult, type Scope, type SessionsQuery, type SessionSummary,
 } from '../types.js';
 import { visible, wordPrefix, type View } from './access.js';
 import type { Principal } from './connections.js';
 import type { Db, Sql } from './db.js';
-import { SAME_WORDS, closeFacts, factKey, factVector, hashText, insertFact, newId, oneWriter, turnWasErased, wasErased } from './facts.js';
+import { closeFacts, factVector, insertFact, newId, oneWriter } from './facts.js';
+import { SAME_WORDS, factIsGone, mark, markFacts, markSession, turnIsGone } from './gone.js';
 import { embedRows } from './meaning.js';
 import type { Embedder, Reranker } from './models.js';
 import { EVENT_COLUMNS, FACT_COLUMNS, MAX_ASSISTANT_CHARS, MAX_USER_CHARS, toEvent, toFact, type EventRow, type FactRow } from './records.js';
 import { search } from './search.js';
-import { clean, day, estimateTokens, oneLine, toVector, wrap } from './text.js';
+import { clean, day, estimateTokens, factHash, factText, hashText, oneLine, toVector, wrap } from './text.js';
 import { exportLines, exportMarkdown, restore } from './transfer.js';
 
 const RECENT_SESSIONS = 5;
@@ -75,7 +76,7 @@ export class Memory {
   // -- writing
 
   /** Store finished turns. No model runs here; a turn is searchable as soon as this returns. */
-  async ingest(input: EventInput[], imported?: { platform: string; space?: string }): Promise<IngestResult> {
+  async ingest(input: EventInput[], imported?: { platform: string; space?: string | undefined }): Promise<IngestResult> {
     if (imported) this.mustBeOwner();
     if (this.who.channel === 'mcp') throw new MemoryError('forbidden', 'This connection can save facts, not whole conversations.');
     const events = input.map((e) => EventInput.parse(e));
@@ -95,7 +96,7 @@ export class Memory {
         const textHash = hashText(user, assistant);
         const trust = e.external ? TRUST.external : imported ? TRUST.agent : TRUST.user;
         const space = imported?.space ?? this.who.writeSpace;
-        if (await turnWasErased(sql, this.who.userId, key, textHash, at)) { result.erased++; continue; }
+        if (await turnIsGone(sql, this.who.userId, { platform, session: e.session, key, user, assistant, at })) { result.erased++; continue; }
         // If either report says the turn read outside content, it did.
         const twin = await sql.query(`update events set trust = least(trust, $5) where user_id = $1 and space = $2 and ${SAME_WORDS}`, [this.who.userId, space, textHash, at, trust]);
         if (twin.count) { result.duplicates++; continue; }
@@ -130,26 +131,36 @@ export class Memory {
   }
 
   /** Save one stated fact, at once and without a model. */
-  async remember(input: FactInput, imported?: { platform: string; space?: string }): Promise<Fact> {
+  async remember(input: FactInput, imported?: { platform: string; space?: string | undefined }): Promise<Fact> {
     if (imported) this.mustBeOwner();
     const f = FactInput.parse(input);
     const trust = imported || !this.owner ? TRUST.agent : TRUST.confirmed;
-    if (f.replaces.length) await this.mustBeHeard();
+    const view = await this.seen();
+    // Whoever cannot read here learns from the answer only what they sent.
+    const blind = !this.who.scopes.includes('read') || (view.spaces !== null && !view.spaces.includes(this.who.writeSpace));
+    if (f.replaces.length) {
+      if (blind) this.must('read');
+      await this.mustBeHeard();
+    }
     return this.write(async (sql) => {
-      if (imported && await wasErased(sql, this.who.userId, f.text)) throw new MemoryError('conflict', 'The user erased this fact.');
-      // Said again after it was erased, it is no longer something to keep out.
-      if (!imported) await sql.query('delete from tombstones where user_id = $1 and source_key = $2', [this.who.userId, factKey(f.text)]);
+      const space = imported?.space ?? this.who.writeSpace;
+      if (imported && await factIsGone(sql, this.who.userId, { space, project: f.project ?? null, text: f.text, since: f.since ?? null })) throw new MemoryError('conflict', 'The user erased, forgot or replaced this fact.');
       const id = await insertFact(sql, {
-        userId: this.who.userId, clientId: this.who.clientId, platform: imported?.platform ?? this.who.platform, space: imported?.space ?? this.who.writeSpace,
-        project: f.project ?? null, text: f.text, kind: f.kind, trust, since: f.since ?? new Date(), requireActive: this.who.delegated === true, replaces: f.replaces, sources: [], distilledBy: null,
+        userId: this.who.userId, clientId: this.who.clientId, platform: imported?.platform ?? this.who.platform, space,
+        project: f.project ?? null, text: f.text, kind: f.kind, trust, since: f.since ?? new Date(), requireActive: this.who.delegated === true, replaces: f.replaces, sources: [], distilledBy: null, muted: view.muted,
       });
       await this.audit(sql, 'remember', [id]);
-      return this.factById(sql, id);
+      const now = new Date().toISOString();
+      return blind ? {
+        id, text: factText(f.text), kind: f.kind, status: 'active', space, project: f.project ?? null, trust: trustName(trust), platform: this.who.platform, client: this.who.clientId,
+        since: f.since?.toISOString() ?? now, until: null, replacedBy: null, disputes: null, createdAt: now, sources: [],
+      } : this.factById(sql, id);
     });
   }
 
   /** Hide a fact; the user can undo it. An agent may do this too, except to what the user confirmed in person. */
   async archive(id: string): Promise<Fact> {
+    this.must('read');
     const view = await this.seen();
     await this.mustBeHeard();
     return this.write(async (sql) => {
@@ -172,15 +183,16 @@ export class Memory {
     this.mustBeOwner();
     const change = FactChange.parse(input);
     if (change.status === 'archived') return this.archive(id);
+    const view = await this.seen();
     return this.write(async (sql) => {
       const old = await this.factRow(sql, id);
-      const text = change.text === undefined ? old.text : oneLine(clean(change.text, MAX_FACT_CHARS));
+      const text = change.text === undefined ? old.text : factText(change.text);
       if (!text) throw new MemoryError('invalid', 'A fact needs some text.');
       const kind = change.kind ?? old.kind;
       const project = change.project === undefined ? old.project : change.project;
       // The user has chosen: neither the fact it contradicted nor a rejected wording stays open.
       const settle = async (winner: string) => {
-        if (old.disputes) await closeFacts(sql, this.who.userId, [old.disputes].filter((x) => x !== winner), winner, new Date());
+        if (old.disputes) await closeFacts(sql, this.who.userId, [old.disputes].filter((x) => x !== winner), winner, new Date(), this.who.clientId);
         await sql.query(`update facts set status = 'superseded', until = greatest(since, now()), replaced_by = $3, disputes = null where user_id = $1 and id = $2 and id <> $3 and status = 'disputed'`, [this.who.userId, id, winner]);
       };
       const hash = hashText(text);
@@ -189,7 +201,7 @@ export class Memory {
         const sources = (await sql.query<{ event_id: string }>('select event_id from fact_sources where user_id = $1 and fact_id = $2', [this.who.userId, id])).rows.map((r) => r.event_id);
         const next = await insertFact(sql, {
           userId: this.who.userId, clientId: this.who.clientId, platform: this.who.platform, space: old.space, project, text, kind,
-          trust: TRUST.confirmed, since: new Date(), replaces: [id], sources, distilledBy: null,
+          trust: TRUST.confirmed, since: new Date(), replaces: [id], sources, distilledBy: null, muted: view.muted,
         });
         await settle(next);
         await this.audit(sql, 'revise', [id, next]);
@@ -331,9 +343,13 @@ export class Memory {
     this.mustBeOwner();
     return this.write(async (sql) => {
       const fact = await this.factRow(sql, id);
-      // What it replaced goes too, or the thing being forgotten stays in its history.
+      // Every copy of its words, hidden ones too, and what they replaced. Otherwise the thing being forgotten stays in its history.
       const chain = (await sql.query<{ id: string }>(
-        `with recursive line(id) as (select $2::text union select f.id from facts f join line l on f.user_id = $1 and f.replaced_by = l.id) select id from line`, [this.who.userId, fact.id])).rows.map((r) => r.id);
+        `with recursive line(id, space, project, text_hash) as (
+           select id, space, coalesce(project, ''), text_hash from facts where user_id = $1 and text_hash = $2
+           union select f.id, f.space, coalesce(f.project, ''), f.text_hash from facts f join line l on f.user_id = $1 and f.status <> 'active'
+             and (f.replaced_by = l.id or (f.space = l.space and coalesce(f.project, '') = l.project and f.text_hash = l.text_hash)))
+         select id from line`, [this.who.userId, factHash(fact.text)])).rows.map((r) => r.id);
       const events = sources
         ? (await sql.query<{ event_id: string }>('select distinct event_id from fact_sources where user_id = $1 and fact_id = any($2::text[])', [this.who.userId, chain])).rows.map((r) => r.event_id)
         : [];
@@ -347,10 +363,13 @@ export class Memory {
     this.mustBeOwner();
     return this.write(async (sql) => {
       const { rows } = 'ids' in which
-        ? await sql.query<{ id: string }>('select id from events where user_id = $1 and id = any($2::text[])', [this.who.userId, which.ids])
-        : await sql.query<{ id: string }>('select id from events where user_id = $1 and platform = $2 and session = $3', [this.who.userId, which.platform, which.session]);
+        ? await sql.query<{ id: string; at: Date }>('select id, at from events where user_id = $1 and id = any($2::text[])', [this.who.userId, which.ids])
+        : await sql.query<{ id: string; at: Date }>('select id, at from events where user_id = $1 and platform = $2 and session = $3', [this.who.userId, which.platform, which.session]);
       if (!rows.length) throw new MemoryError('not_found', 'Nothing there to erase.');
-      return this.erase(sql, rows.map((r) => r.id), []);
+      const receipt = await this.erase(sql, rows.map((r) => r.id), []);
+      // What was said until now, also what never got here. The conversation may go on.
+      if ('session' in which) await markSession(sql, this.who.userId, which.platform, which.session, new Date(rows.reduce((last, r) => Math.max(last, r.at.getTime()), Date.now())));
+      return receipt;
     });
   }
 
@@ -369,11 +388,12 @@ export class Memory {
          and id in (select event_id from fact_sources where user_id = $1 and fact_id = any($3::text[]))`, [user, events, derived]);
     await sql.query('update facts set replaced_by = null where user_id = $1 and replaced_by = any($2::text[])', [user, goneFacts]);
     await sql.query('update facts set disputes = null where user_id = $1 and disputes = any($2::text[])', [user, goneFacts]);
-    const texts = (await sql.query<{ text: string }>('select text from facts where user_id = $1 and id = any($2::text[])', [user, goneFacts])).rows.map((r) => factKey(r.text));
-    await sql.query('insert into tombstones (user_id, source_key) select $1, unnest($2::text[]) on conflict do nothing', [user, texts]);
-    const f = await sql.query('delete from facts where user_id = $1 and id = any($2::text[])', [user, goneFacts]);
-    await sql.query('insert into tombstones (user_id, source_key, text_hash, at) select user_id, source_key, text_hash, at from events where user_id = $1 and id = any($2::text[]) on conflict do nothing', [user, events]);
-    const e = await sql.query('delete from events where user_id = $1 and id = any($2::text[])', [user, events]);
+    const f = await sql.query<{ id: string; text_hash: string; status: string; until: Date | null }>('delete from facts where user_id = $1 and id = any($2::text[]) returning id, text_hash, status, until', [user, goneFacts]);
+    const e = await sql.query<{ key: string; hash: string; at: Date }>('delete from events where user_id = $1 and id = any($2::text[]) returning source_key as key, text_hash as hash, at', [user, events]);
+    const asked = new Set(facts);
+    await markFacts(sql, user, f.rows.filter((x) => asked.has(x.id)), true);
+    await markFacts(sql, user, f.rows.filter((x) => !asked.has(x.id)), false);
+    await mark(sql, user, e.rows);
     await this.audit(sql, 'erase', [...events, ...goneFacts]);
     return { events: e.count, facts: f.count, requeued: requeued.count, readBy };
   }
@@ -407,7 +427,7 @@ export class Memory {
   }
   private async factById(sql: Sql, id: string): Promise<Fact> { return toFact(await this.factRow(sql, id)); }
 
-  private async sessionRows(sql: Sql, view: View, o: { limit: number; offset: number; platform?: string; space?: string; notSession?: string; projectFirst?: string; lastTurns?: number }) {
+  private async sessionRows(sql: Sql, view: View, o: { limit: number; offset: number; platform?: string | undefined; space?: string | undefined; notSession?: string | undefined; projectFirst?: string | undefined; lastTurns?: number | undefined }) {
     return (await sql.query<{ platform: string; session: string; project: string | null; space: string; title: string; title_id: string | null; turns: number; first_at: Date; last_at: Date }>(
       `with s as (
          select e.platform, e.session, max(e.project) as project, min(e.space) as space, count(*)::int as turns, min(e.at) as first_at, max(e.at) as last_at

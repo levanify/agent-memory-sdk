@@ -1,14 +1,14 @@
-FROM node:22-slim AS build
+FROM node:26-slim AS build
 WORKDIR /app
-RUN corepack enable
-COPY package.json pnpm-lock.yaml pnpm-workspace.yaml* ./
+COPY package.json pnpm-lock.yaml ./
+RUN npm install --global "$(node -p 'require("./package.json").packageManager')"
 COPY vendor ./vendor
 RUN pnpm install --frozen-lockfile --ignore-scripts
 COPY tsconfig.json tsconfig.build.json ./
 COPY src ./src
 RUN pnpm run build && pnpm prune --prod --ignore-scripts
 
-FROM node:22-slim
+FROM node:26-slim
 WORKDIR /app
 ENV NODE_ENV=production HOST=0.0.0.0 PORT=7490
 COPY --from=build /app/node_modules ./node_modules

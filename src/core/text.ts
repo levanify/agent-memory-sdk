@@ -1,5 +1,7 @@
 /** Pure text work: cleaning at the edge, words for search, snippets, size estimates. No I/O. */
+import { createHash } from 'node:crypto';
 import { stemmer } from 'stemmer';
+import { MAX_FACT_CHARS } from '../types.js';
 
 export const estimateTokens = (text: string): number => Math.ceil(text.length / 4);
 
@@ -164,3 +166,10 @@ export const oneLine = (text: string, max = Infinity): string => {
 
 const DAY = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
 export const day = (at: Date | string): string => DAY.format(new Date(at));
+
+export const hashText = (...parts: string[]): string => createHash('sha256').update(parts.map((p) => p.normalize('NFKC').toLowerCase().replace(/\s+/g, ' ').trim()).join('\u0000')).digest('hex').slice(0, 32);
+
+/** A fact as it is kept, whoever sends it: on one line, without secrets. */
+export const factText = (text: string): string => oneLine(clean(text, MAX_FACT_CHARS));
+/** By which the same fact is recognised. Always of the kept words, or one that held a secret would not be. */
+export const factHash = (text: string): string => hashText(factText(text));

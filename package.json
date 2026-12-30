@@ -1,6 +1,6 @@
 {
   "name": "agent-memory-sdk",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "private": true,
   "description": "One memory you own, shared by every AI agent you use. Self-hosted or managed, from the same code.",
   "license": "Apache-2.0",
@@ -25,17 +25,20 @@
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc",
-    "lint": "oxlint --deny-warnings src tests evals",
+    "lint": "oxlint --deny-warnings src tests evals web",
     "test": "vitest run",
-    "check": "pnpm run typecheck && pnpm run lint && pnpm test",
+    "test:database": "vitest run --exclude tests/panel.test.ts --exclude tests/cli.test.ts",
+    "bench": "node scripts/bench.mjs tsx evals/evidence.ts",
+    "check": "node scripts/standard.mjs && node scripts/bench.mjs --check && pnpm run lint && pnpm run typecheck && pnpm test",
     "dev": "tsx src/cli.ts serve",
     "prepack": "tsc -p tsconfig.build.json"
   },
   "engines": {
-    "node": ">=22.12"
+    "node": ">=26"
   },
   "dependencies": {
-    "@agent-access/client": "file:vendor/agent-access-client-0.2.3.tgz",
+    "@agent-access/client": "file:vendor/agent-access-client-0.3.0.tgz",
+    "@agent-kit/product": "file:vendor/agent-kit-product-0.1.0.tgz",
     "@electric-sql/pglite": "^0.6.4",
     "@electric-sql/pglite-pgvector": "^0.2.0",
     "@hono/node-server": "^2.1.13",
@@ -47,16 +50,19 @@
     "zod": "^4.6.7"
   },
   "bundleDependencies": [
-    "@agent-access/client"
+    "@agent-access/client",
+    "@agent-kit/product"
   ],
   "devDependencies": {
     "@modelcontextprotocol/client": "^2.6.0",
     "@types/node": "^26.6.12",
     "@types/pg": "^8.23.1",
+    "fast-check": "^5.0.1",
     "oxlint": "^1.99.0",
     "oxlint-tsgolint": "^7.1.2000",
+    "playwright": "1.66.1",
     "tsx": "^4.23.16",
-    "typescript": "^7.1.2",
+    "typescript": "7.1.2",
     "vitest": "^5.1.2"
   },
   "packageManager": "pnpm@10.34.10"

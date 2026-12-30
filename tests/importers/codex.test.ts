@@ -64,12 +64,12 @@ describe('codex', () => {
     expect(stats.skipped).toEqual({ 'subagent transcript': 2, 'turn copied into a fork': 1 });
   });
 
-  it.runIf('zstdCompressSync' in zlib)('reads compressed rollouts, once', async () => {
+  it('reads compressed rollouts, once', async () => {
     const packed = zlib.zstdCompressSync(Buffer.from(jsonl(...legacy)));
     expect((await run('codex', folder({ [`${file()}.zst`]: packed }))).events).toEqual([wanted]);
     expect((await run('codex', folder({ [`${file()}.zst`]: packed, [file()]: jsonl(...legacy) }))).stats.files).toBe(1);
     const cut = await run('codex', folder({ [`${file()}.zst`]: packed.subarray(0, packed.length - 20) }));
-    expect(cut.stats.skipped).toEqual({ 'empty file': 1 });
+    expect(cut.stats.skipped).toEqual({ 'unreadable file (Z_BUF_ERROR)': 1 });
     const junk = await run('codex', folder({ [`${file()}.zst`]: 'not zstd at all' }));
     expect(Object.keys(junk.stats.skipped)[0]).toMatch(/^unreadable file/);
   });

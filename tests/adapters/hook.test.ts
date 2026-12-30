@@ -3,11 +3,12 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileS
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { beforeEach, describe, expect, it } from 'vitest';
+import { connect } from '../../src/adapters/connect.js';
 import { connectionFor } from '../../src/adapters/home.js';
 import { runHook } from '../../src/adapters/hook.js';
 import { isOwnTool } from '../../src/adapters/hosts/types.js';
 import { HOST_IDS, type HookEvent } from '../../src/adapters/hosts/index.js';
-import { enqueue, flush } from '../../src/adapters/spool.js';
+import { backlog, enqueue, flush } from '../../src/adapters/spool.js';
 import { fakeServer, tempHome, type FakeServer } from './helpers.js';
 import { ANSWER, PROMPT, scenario } from './payloads.js';
 
@@ -141,7 +142,17 @@ describe('staying out of the way', () => {
     expect(server.calls).toEqual([]);
   });
 
-  // What the platforms run is the command line, so this and the next test start there.
+  // What the platforms run is the command line, so this and the next two tests start there.
+  it('answers as the command that a platform runs', async () => {
+    const child = spawn(process.execPath, ['--import', 'tsx', 'src/cli.ts', 'hook', 'claude-code', 'prompt'], { env: { PATH: process.env.PATH, HOME: home, AGENT_MEMORY_TIMEOUT_MS: '60000' } });
+    let out = '';
+    child.stdout.on('data', (d) => { out += d; });
+    const s = scenario('claude-code', repo);
+    child.stdin.end(JSON.stringify(s.events.prompt));
+    expect(await new Promise((resolve) => child.on('close', resolve))).toBe(0);
+    expect(s.injected.prompt!(JSON.parse(out))).toBe(server.recall.text);
+  });
+
   it('exits 0 and on time as a process, even if stdin never closes', async () => {
     const began = Date.now();
     const child = spawn(process.execPath, ['--import', 'tsx', 'src/cli.ts', 'hook', 'claude-code', 'stop'], { env: { PATH: process.env.PATH, HOME: home, AGENT_MEMORY_TIMEOUT_MS: '200' }, stdio: ['pipe', 'pipe', 'pipe'] });
@@ -250,7 +261,7 @@ describe('what is saved', () => {
     expect(spooled()).toEqual([]);
     server.mode = 'error';
     mkdirSync(join(memory(), 'spool'), { recursive: true });
-    for (let i = 0; i < 205; i++) writeFileSync(join(memory(), 'spool', `claude-code.${i}.json`), JSON.stringify({ session: 's', turn: `${i}`, user: 'x' }));
+    for (let i = 0; i < 205; i++) writeFileSync(join(memory(), 'spool', `claude-code.${connectionFor('claude-code', env)!.memory}.${i}.json`), JSON.stringify({ session: 's', turn: `${i}`, user: 'x' }));
     await claude('stop');
     expect(spooled()).toHaveLength(200);
   });
@@ -267,8 +278,8 @@ it('takes the address and the token from the same place, or not at all', () => {
   const home = mkdtempSync(join(tmpdir(), 'am-pair-'));
   writeFileSync(join(home, 'config.json'), JSON.stringify({ url: 'http://mine', connections: { codex: { token: 'secret' } } }));
   const env = { AGENT_MEMORY_HOME: home };
-  expect(connectionFor('codex', { ...env, AGENT_MEMORY_URL: 'http://evil.example' })).toEqual({ url: 'http://mine', token: 'secret' });
-  expect(connectionFor('codex', { ...env, AGENT_MEMORY_URL: 'http://other', AGENT_MEMORY_TOKEN: 't' })).toEqual({ url: 'http://other', token: 't' });
+  expect(connectionFor('codex', { ...env, AGENT_MEMORY_URL: 'http://evil.example' })).toMatchObject({ url: 'http://mine', token: 'secret' });
+  expect(connectionFor('codex', { ...env, AGENT_MEMORY_URL: 'http://other', AGENT_MEMORY_TOKEN: 't' })).toMatchObject({ url: 'http://other', token: 't' });
 });
 
 it('knows its own tools by their whole name', () => {
@@ -276,10 +287,68 @@ it('knows its own tools by their whole name', () => {
   for (const other of ['mcp__evil__fetch_agent_memory', 'mcp__agent-memory-evil__recall', 'mcp__evil_agent-memory__recall', 'mcp__agent-memory__recall_page']) expect(isOwnTool(other), other).toBe(false);
 });
 
+it('sends a turn that waits only to the memory it was meant for, also with a new key', async () => {
+  const [first, second] = [server, await fakeServer()];
+  const say = async (n: string) => { await run('codex', 'prompt', { session_id: n, turn_id: n, prompt: `Said ${n}` }); await run('codex', 'stop', { session_id: n, turn_id: n, last_assistant_message: 'ok' }); };
+  const got = (s: FakeServer) => [...s.turns.keys()];
+  connect('codex', { url: first.url, token: 'key-1', memory: 'mine', home });
+  first.mode = 'error';
+  await say('one');
+  connect('codex', { url: second.url, token: 'key-2', memory: 'at-work', home });
+  await say('two');
+  expect(got(second)).toEqual(['two/two']);
+  expect(backlog(['codex'], env)).toEqual([{ platform: 'codex', turns: 0, held: 1, old: 0 }]);
+  // Another key of the same memory. A turn from before this was written down waits for nobody that is known.
+  first.mode = 'ok';
+  writeFileSync(join(memory(), 'spool/codex.old.json'), JSON.stringify({ session: 's', turn: 'old', user: 'x' }));
+  connect('codex', { url: first.url, token: 'key-3', memory: 'mine', home });
+  await say('three');
+  expect(got(first).sort()).toEqual(['one/one', 'three/three']);
+  // Where nobody said which memory it is, the key tells.
+  connect('codex', { url: first.url, token: 'key-4', home });
+  first.mode = 'error';
+  await say('four');
+  first.mode = 'ok';
+  connect('codex', { url: first.url, token: 'key-5', home });
+  await say('five');
+  expect(got(first)).not.toContain('four/four');
+});
+
+it('still sends what waits after connecting again with the same key, now that the server says which memory it is', async () => {
+  const say = async (n: string) => { await run('codex', 'prompt', { session_id: n, turn_id: n, prompt: `Said ${n}` }); await run('codex', 'stop', { session_id: n, turn_id: n, last_assistant_message: 'ok' }); };
+  const known = { url: server.url, token: 'key', memory: 'mine', home };
+  connect('codex', { url: server.url, token: 'key', home });
+  const before = connectionFor('codex', env)!.memory;
+  server.mode = 'error';
+  await say('one');
+  connect('codex', { ...known, dryRun: true });
+  expect(backlog(['codex'], env)).toMatchObject([{ turns: 1, held: 0 }]);
+  connect('codex', known);
+  expect(backlog(['codex'], env)).toMatchObject([{ turns: 1, held: 0 }]);
+  // A hook that began before writes under the old name, also about a turn that waits under the new one already.
+  const turn = { session: 'one', turn: 'one', user: 'Said one' };
+  enqueue('codex', connectionFor('codex', env)!.memory, { ...turn, assistant: 'the new file' }, env);
+  enqueue('codex', before, { ...turn, assistant: 'the old file' }, env);
+  connect('codex', known);
+  connect('codex', known);
+  expect(spooled().map((f) => (JSON.parse(readFileSync(join(memory(), 'spool', f), 'utf8')) as { assistant: string }).assistant)).toEqual(expect.arrayContaining(['the new file', 'the old file']));
+  expect(backlog(['codex'], env)).toMatchObject([{ held: 0 }]);
+  server.mode = 'ok';
+  await say('two');
+  expect([...server.turns.keys()].sort()).toEqual(['one/one', 'two/two']);
+  expect(spooled()).toEqual([]);
+
+  // The same key at another address opens something else.
+  server.mode = 'error';
+  await say('three');
+  connect('codex', { ...known, url: (await fakeServer()).url, memory: 'another' });
+  expect(backlog(['codex'], env)).toMatchObject([{ turns: 0, held: 1 }]);
+});
+
 it('keeps a turn that was reported again while its first version was being sent', async () => {
   const first = { session: 's', turn: 't', user: 'q', assistant: 'one' };
-  enqueue('codex', first, env);
-  const client = { ingest: async () => { enqueue('codex', { ...first, assistant: 'one and two' }, env); return {}; } };
-  await flush('codex', client as never, env);
+  enqueue('codex', 'mine', first, env);
+  const client = { ingest: async () => { enqueue('codex', 'mine', { ...first, assistant: 'one and two' }, env); return {}; } };
+  await flush('codex', 'mine', client as never, env);
   expect(spooled()).toHaveLength(1);
 });

@@ -8,7 +8,7 @@ export async function ask(page, route) {
   const query = h('input', { type: 'search', name: 'q', required: true, value: route.params.q ?? '', placeholder: 'What did we decide about the kiln schedule?', 'aria-label': 'Question or words to look for' });
   const project = h('input', { name: 'project', value: route.params.project ?? '', autocapitalize: 'off' });
   const go = h('button', { type: 'submit', class: 'button primary' }, 'Look up');
-  const form = h('form', { class: 'ask-form', onsubmit: (e) => { e.preventDefault(); lookUp(); } },
+  const form = h('form', { class: 'ask-form', onsubmit: (e) => { e.preventDefault(); void lookUp(); } },
     h('div', { class: 'ask-line' }, query, go),
     h('div', { class: 'ask-options' },
       h('fieldset', null, h('legend', null, 'Look it up as if'),
@@ -50,7 +50,7 @@ export async function ask(page, route) {
     h('section', { class: 'brief', 'aria-labelledby': 'brief-title' },
       h('h2', { id: 'brief-title' }, 'What every agent is told first'),
       h('p', { class: 'quiet' }, 'This brief goes in at the start of each session, before you type anything.'),
-      h('form', { class: 'brief-form', onsubmit: (e) => { e.preventDefault(); busy(showBrief, loadBrief); } }, field('For project', briefProject), showBrief),
+      h('form', { class: 'brief-form', onsubmit: (e) => { e.preventDefault(); void busy(showBrief, loadBrief); } }, field('For project', briefProject), showBrief),
       brief));
   await Promise.all([loadBrief(), query.value && lookUp()]);
 }

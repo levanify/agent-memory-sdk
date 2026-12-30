@@ -14,10 +14,10 @@ export interface ServerSettings {
   port: number;
   host: string;
   origin: string;
-  llm?: string;
-  embed?: string;
+  llm?: string | undefined;
+  embed?: string | undefined;
   /** Where the reranker is kept; unset when it is off. */
-  rerankFolder?: string;
+  rerankFolder?: string | undefined;
   monthlyTokenLimit: number | null;
   /** Credits for a million model tokens. */
   price: { input: number; output: number };
@@ -77,7 +77,7 @@ export async function runServer(s: ServerSettings, ready: () => void = () => {})
   server.close();
   if ('closeIdleConnections' in server) server.closeIdleConnections();
   // A model call can take minutes. Its lease runs out by itself, so there is no need to wait for it.
-  await Promise.race([service.close(), new Promise((r) => setTimeout(r, 8000))]);
+  await Promise.race([Promise.all([service.close(), s.people.recorded()]), new Promise((r) => setTimeout(r, 8000))]);
   process.exit(0);
 }
 

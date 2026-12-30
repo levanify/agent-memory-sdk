@@ -25,8 +25,9 @@ export interface Db {
 
 interface Driver { query: Sql['query']; exec(sql: string): Promise<void>; tx<T>(run: (sql: Sql & { exec(sql: string): Promise<void> }) => Promise<T>): Promise<T>; close(): Promise<void> }
 
-export async function openDb(url: string): Promise<Db> {
-  const driver = /^postgres(ql)?:\/\//.test(url) ? await server(url) : await embedded(url);
+/** `start` is a copy of an embedded database to begin with. Making a new one takes ten times as long. */
+export async function openDb(url: string, start?: Blob): Promise<Db> {
+  const driver = /^postgres(ql)?:\/\//.test(url) ? await server(url) : await embedded(url, start);
   await migrate(driver);
   return {
     admin: driver,
@@ -91,14 +92,14 @@ async function server(url: string): Promise<Driver> {
   };
 }
 
-async function embedded(path: string): Promise<Driver> {
+async function embedded(path: string, start?: Blob): Promise<Driver> {
   const [{ PGlite }, { vector }] = await Promise.all([import('@electric-sql/pglite'), import('@electric-sql/pglite-pgvector')]);
   let unlock = () => {};
   if (path !== 'memory:') {
     await mkdir(path, { recursive: true, mode: 0o700 });
     unlock = lock(lockFile(path));
   }
-  const db = await PGlite.create({ ...(path === 'memory:' ? {} : { dataDir: path }), extensions: { vector } }).catch((e) => { unlock(); throw e; });
+  const db = await PGlite.create({ ...(path === 'memory:' ? {} : { dataDir: path }), ...(start && { loadDataDir: start }), extensions: { vector } }).catch((e) => { unlock(); throw e; });
   const over = (c: Pick<Transaction, 'query' | 'exec'>) => ({
     query: async <T>(text: string, params?: unknown[]) => {
       const r = await c.query<T>(text, params);

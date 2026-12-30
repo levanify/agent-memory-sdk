@@ -113,7 +113,7 @@ describe('erasing', () => {
 
       const here = await t.person();
       await (await here.connect('codex')).memory.ingest([turn(1, 'my aardvark is ill, and I live in Lisbon')]);
-      await here.owner.eraseEvents({ platform: 'codex', session: 's1' });
+      await here.owner.eraseEvents({ ids: (await here.owner.session('codex', 's1')).map((e) => e.id) });
       // One record at a time, as a long file arrives in parts.
       for (const r of file) await here.owner.restore([r]);
       expect((await here.owner.facts()).facts).toEqual([]);

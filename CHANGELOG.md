@@ -1,0 +1,38 @@
+# What changed
+
+The newest version first. A release takes its notes from here. Earlier notes are in the
+[releases](https://github.com/levanify/agent-memory-sdk/releases).
+
+## 0.9.0
+
+- **Copy the database before you upgrade: 0.8.0 does not open it afterwards.** Do this while 0.8.0 is still installed. On
+  your own computer: `agent-memory stop`, then `cp -R ~/.agent-memory/data ~/.agent-memory/data-0.8.0`. With Postgres, stop
+  the containers, then `pg_dump -Fc "$AGENT_MEMORY_DATABASE_URL" > agent-memory-0.8.0.dump`. How to go back is in
+  [self-hosting](docs/self-hosting.md#people-backups-upgrades). Delete the copy when you no longer need it: it still holds
+  what you erase later.
+- **The Memory panel comes from this server.** Chat apps that show MCP Apps open it with `recall`: search, open, remember and
+  forget. A connection that may only read is offered no change.
+- **Admins see that agents used memory, never what.** Each time an agent recalls, remembers or forgets something in an
+  organization, over MCP or the HTTP API, Agent Access is told: what it did, how it ended and how long it took. No id and no
+  text goes with it, and nothing is reported about a memory that belongs to no organization.
+- **Nothing you remember gets into the server's log.** An error of the database, of a parser or of a model could repeat
+  your words there. Now the log names only the kind of error and where it happened. Agents get "Something went wrong on the
+  server." instead of the raw error.
+- **Erasing a memory takes every copy of its words.** Something that was forgotten, saved again and then erased used to stay
+  as a hidden copy, which an export still held.
+- **What you erased, forgot or corrected stays that way when a file is imported again.** That also holds for a fact with a
+  secret in it, and for a Claude Code conversation in which you pressed Esc or a background task reported back. Such turns
+  are no longer stored twice either. An erased conversation may go on: what is said in it later is kept.
+- **Erasing takes nothing else along.** A fact that you stated yourself, or that rests on another turn, stays.
+- **A forgotten fact is no longer shown as "was" inside the fact that replaced it.**
+- **Muting an agent undoes what it did to the facts of others.** Facts that it replaced are back, what somebody else said
+  too stays, and what was drawn from its turns together with those of others is drawn again without them. Unmute it, and its
+  changes count again. What it had forgotten stays forgotten.
+- **Turns that wait are sent only to the memory they were meant for.** After connecting to another server they used to go
+  there. `agent-memory status` says how many are kept back. Connecting again with the same key keeps them on their way.
+  Turns that were waiting before this version do not say where they belong and are not sent, also not by connecting again;
+  import the conversations of that agent to get them.
+- **An error no longer repeats your words** in a failed export or in what the dashboard says about distilling.
+- **An agent that may only write learns nothing from it.** It gets back what it sent, and can no longer replace or forget.
+- **You need Node 26.** The container image has it already.
+- A compressed Codex session that was cut short is counted as unreadable, no longer as empty.

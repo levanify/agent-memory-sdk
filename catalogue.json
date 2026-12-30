@@ -1,0 +1,238 @@
+{
+  "tools": {
+    "recall": [
+      "tests/mcp.test.ts: three tools share one memory with everything else",
+      "tests/mcp.test.ts: no tool reaches a memory that the agent was not allowed in"
+    ],
+    "remember": [
+      "tests/mcp.test.ts: three tools share one memory with everything else",
+      "tests/mcp.test.ts: whether it may offer to change something"
+    ],
+    "forget": [
+      "tests/mcp.test.ts: three tools share one memory with everything else",
+      "tests/mcp.test.ts: no tool reaches a memory that the agent was not allowed in"
+    ]
+  },
+  "endpoints": {
+    "GET /v1/brief": [
+      "tests/actions.test.ts: does what it says for the person, and nothing more the second time",
+      "tests/actions.test.ts: is there for an agent that was allowed it, and refuses any other",
+      "tests/actions.test.ts: gives and changes nothing of it for anybody else"
+    ],
+    "GET /v1/clients": [
+      "tests/actions.test.ts: does what it says for the person, and nothing more the second time",
+      "tests/actions.test.ts: is there for an agent that was allowed it, and refuses any other",
+      "tests/actions.test.ts: gives and changes nothing of it for anybody else"
+    ],
+    "PATCH /v1/clients/:id": [
+      "tests/actions.test.ts: does what it says for the person, and nothing more the second time",
+      "tests/actions.test.ts: is there for an agent that was allowed it, and refuses any other",
+      "tests/actions.test.ts: gives and changes nothing of it for anybody else"
+    ],
+    "GET /v1/connecting": [
+      "tests/actions.test.ts: does what it says for the person, and nothing more the second time",
+      "tests/actions.test.ts: is there for an agent that was allowed it, and refuses any other",
+      "tests/actions.test.ts: gives and changes nothing of it for anybody else"
+    ],
+    "POST /v1/consolidate": [
+      "tests/actions.test.ts: does what it says for the person, and nothing more the second time",
+      "tests/actions.test.ts: is there for an agent that was allowed it, and refuses any other",
+      "tests/actions.test.ts: gives and changes nothing of it for anybody else"
+    ],
+    "POST /v1/events": [
+      "tests/actions.test.ts: does what it says for the person, and nothing more the second time",
+      "tests/actions.test.ts: is there for an agent that was allowed it, and refuses any other",
+      "tests/actions.test.ts: gives and changes nothing of it for anybody else"
+    ],
+    "DELETE /v1/events/:id": [
+      "tests/actions.test.ts: does what it says for the person, and nothing more the second time",
+      "tests/actions.test.ts: is there for an agent that was allowed it, and refuses any other",
+      "tests/actions.test.ts: gives and changes nothing of it for anybody else"
+    ],
+    "GET /v1/export": [
+      "tests/actions.test.ts: does what it says for the person, and nothing more the second time",
+      "tests/actions.test.ts: is there for an agent that was allowed it, and refuses any other",
+      "tests/actions.test.ts: gives and changes nothing of it for anybody else",
+      "tests/random.test.ts: what was erased never comes back, whatever is reported or imported again, and an export gives back the rest"
+    ],
+    "GET /v1/facts": [
+      "tests/actions.test.ts: does what it says for the person, and nothing more the second time",
+      "tests/actions.test.ts: is there for an agent that was allowed it, and refuses any other",
+      "tests/actions.test.ts: gives and changes nothing of it for anybody else"
+    ],
+    "POST /v1/facts": [
+      "tests/actions.test.ts: does what it says for the person, and nothing more the second time",
+      "tests/actions.test.ts: is there for an agent that was allowed it, and refuses any other",
+      "tests/actions.test.ts: gives and changes nothing of it for anybody else"
+    ],
+    "DELETE /v1/facts/:id": [
+      "tests/actions.test.ts: does what it says for the person, and nothing more the second time",
+      "tests/actions.test.ts: is there for an agent that was allowed it, and refuses any other",
+      "tests/actions.test.ts: gives and changes nothing of it for anybody else"
+    ],
+    "PATCH /v1/facts/:id": [
+      "tests/actions.test.ts: does what it says for the person, and nothing more the second time",
+      "tests/actions.test.ts: is there for an agent that was allowed it, and refuses any other",
+      "tests/actions.test.ts: gives and changes nothing of it for anybody else"
+    ],
+    "POST /v1/facts/:id/archive": [
+      "tests/actions.test.ts: does what it says for the person, and nothing more the second time",
+      "tests/actions.test.ts: is there for an agent that was allowed it, and refuses any other",
+      "tests/actions.test.ts: gives and changes nothing of it for anybody else"
+    ],
+    "POST /v1/import": [
+      "tests/actions.test.ts: does what it says for the person, and nothing more the second time",
+      "tests/actions.test.ts: is there for an agent that was allowed it, and refuses any other",
+      "tests/actions.test.ts: gives and changes nothing of it for anybody else"
+    ],
+    "GET /v1/items/:id": [
+      "tests/actions.test.ts: does what it says for the person, and nothing more the second time",
+      "tests/actions.test.ts: is there for an agent that was allowed it, and refuses any other",
+      "tests/actions.test.ts: gives and changes nothing of it for anybody else"
+    ],
+    "GET /v1/me": [
+      "tests/actions.test.ts: does what it says for the person, and nothing more the second time",
+      "tests/actions.test.ts: is there for an agent that was allowed it, and refuses any other",
+      "tests/actions.test.ts: gives and changes nothing of it for anybody else"
+    ],
+    "POST /v1/recall": [
+      "tests/actions.test.ts: does what it says for the person, and nothing more the second time",
+      "tests/actions.test.ts: is there for an agent that was allowed it, and refuses any other",
+      "tests/actions.test.ts: gives and changes nothing of it for anybody else"
+    ],
+    "DELETE /v1/sessions": [
+      "tests/actions.test.ts: does what it says for the person, and nothing more the second time",
+      "tests/actions.test.ts: is there for an agent that was allowed it, and refuses any other",
+      "tests/actions.test.ts: gives and changes nothing of it for anybody else"
+    ],
+    "GET /v1/sessions": [
+      "tests/actions.test.ts: does what it says for the person, and nothing more the second time",
+      "tests/actions.test.ts: is there for an agent that was allowed it, and refuses any other",
+      "tests/actions.test.ts: gives and changes nothing of it for anybody else"
+    ],
+    "GET /v1/sessions/events": [
+      "tests/actions.test.ts: does what it says for the person, and nothing more the second time",
+      "tests/actions.test.ts: is there for an agent that was allowed it, and refuses any other",
+      "tests/actions.test.ts: gives and changes nothing of it for anybody else"
+    ],
+    "GET /v1/stats": [
+      "tests/actions.test.ts: does what it says for the person, and nothing more the second time",
+      "tests/actions.test.ts: is there for an agent that was allowed it, and refuses any other",
+      "tests/actions.test.ts: gives and changes nothing of it for anybody else"
+    ],
+    "ALL /mcp": [
+      "tests/mcp.test.ts: three tools share one memory with everything else",
+      "tests/mcp.test.ts: an agent without a token is sent to sign in",
+      "tests/mcp.test.ts: about every call once, how it ended and nothing of the memory"
+    ],
+    "GET /healthz": [
+      "tests/http.test.ts: says that it is well only while the database answers"
+    ],
+    "GET /*": [
+      "tests/http.test.ts: serves the page with a strict policy and nothing outside its folder"
+    ],
+    "GET /access/signin": [
+      "tests/access.test.ts: serves the page for signing in with the policy that page asks for"
+    ],
+    "POST /access/signin": [
+      "tests/access.test.ts: has one memory for its owner and their agents, who are told apart by what they are"
+    ],
+    "POST /access/signout": [
+      "tests/http.test.ts: uses a cookie that other sites cannot use, until its person signs out"
+    ],
+    "GET /.well-known/oauth-protected-resource/mcp": [
+      "tests/cli.test.ts: with Agent Access, sends agents there to sign in and tells it everything before it stops"
+    ]
+  },
+  "functions": {
+    "MemoryClient": [
+      "tests/actions.test.ts: every method uses the address that it is listed with",
+      "tests/actions.test.ts: does what it says for the person, and nothing more the second time"
+    ],
+    "MemoryHttpError": [
+      "tests/http.test.ts: answers bad requests with a reason and never with internals"
+    ],
+    "conversation": [
+      "tests/adapters/client.test.ts: adds memory to a loop",
+      "tests/adapters/client.test.ts: never breaks the loop, and reports what went wrong"
+    ],
+    "signIn": [
+      "tests/access.test.ts: has one memory for its owner and their agents, who are told apart by what they are"
+    ],
+    "server: Service": [
+      "tests/server.test.ts: a program can have memory inside, which works in the background and is there after a restart"
+    ],
+    "server: createApp": [
+      "tests/server.test.ts: a program can have memory inside, which works in the background and is there after a restart"
+    ]
+  },
+  "commands": {
+    "start": [
+      "tests/cli.test.ts: never opens the same memory twice, and moves to another port when asked properly",
+      "tests/cli.test.ts: keeps its settings through a stop, and comes back after being killed"
+    ],
+    "stop": [
+      "tests/cli.test.ts: keeps its settings through a stop, and comes back after being killed",
+      "tests/cli.test.ts: is not fooled by a lock whose process number now belongs to another program"
+    ],
+    "status": [
+      "tests/cli.test.ts: says how many turns wait",
+      "tests/cli.test.ts: takes \"off\" for an option as no such setting, and starts again afterwards"
+    ],
+    "dashboard": [
+      "tests/cli.test.ts: opens the dashboard without its key in the address"
+    ],
+    "connect": [
+      "tests/cli.test.ts: connects an agent here without a question, and one on another computer with its key",
+      "tests/cli.test.ts: refuses a key that could not deliver a single turn, or that another agent has",
+      "tests/adapters/connect.test.ts: keeps everything the user had, in order, and gives it back"
+    ],
+    "disconnect": [
+      "tests/cli.test.ts: disconnects an agent and leaves its files as they were",
+      "tests/random.test.ts: disconnecting gives back every settings file as it was before connecting"
+    ],
+    "platforms": [
+      "tests/cli.test.ts: lists the platforms and how each is connected"
+    ],
+    "recall": [
+      "tests/cli.test.ts: gives you your own memory back after using another server"
+    ],
+    "remember": [
+      "tests/cli.test.ts: gives you your own memory back after using another server"
+    ],
+    "distill": [
+      "tests/cli.test.ts: brings back the same server after a restart: a local model stays local"
+    ],
+    "import": [
+      "tests/cli.test.ts: takes a memory from one computer to another, once"
+    ],
+    "export": [
+      "tests/cli.test.ts: takes a memory from one computer to another, once"
+    ],
+    "login": [
+      "tests/cli.test.ts: gives you your own memory back after using another server"
+    ],
+    "serve": [
+      "tests/cli.test.ts: ends with a reason when others could reach it and nobody said who may",
+      "tests/cli.test.ts: with Agent Access, sends agents there to sign in and tells it everything before it stops"
+    ],
+    "hook": [
+      "tests/adapters/hook.test.ts: briefs, recalls and saves one turn",
+      "tests/adapters/hook.test.ts: answers as the command that a platform runs",
+      "tests/adapters/hook.test.ts: exits 0 and on time as a process, even if stdin never closes"
+    ],
+    "help": [
+      "tests/cli.test.ts: says what it can do, and which version it is"
+    ],
+    "--version": [
+      "tests/cli.test.ts: says what it can do, and which version it is"
+    ]
+  },
+  "panels": {
+    "recall": [
+      "tests/panel.test.ts: remembers, finds, opens and forgets a fact on the real server",
+      "tests/panel.test.ts: offers no change to a connection that may only read",
+      "tests/panel.test.ts: takes the words off the screen when the connection is cut"
+    ]
+  }
+}

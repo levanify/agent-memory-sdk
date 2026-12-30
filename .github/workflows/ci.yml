@@ -3,57 +3,54 @@ on:
   push: { branches: [main] }
   pull_request:
 permissions: { contents: read }
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
-  test:
-    runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        database: [embedded, pg16, pg18]
+  # Branch protection asks for this name.
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version-file: .node-version, cache: pnpm }
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      # Exactly what an agent runs before it is done. The browser is the Chrome that GitHub has installed.
+      - run: pnpm run check
+
+  # The same tests on a real server. An older version of it is tried at night.
+  postgres:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
     services:
       postgres:
-        image: pgvector/pgvector:${{ matrix.database == 'pg16' && 'pg16' || 'pg18' }}
+        image: pgvector/pgvector:pg18
         env: { POSTGRES_PASSWORD: test }
         ports: ["5432:5432"]
         options: --health-cmd "pg_isready -U postgres" --health-interval 3s --health-retries 20
     steps:
-      - uses: actions/checkout@v4
-      - run: corepack enable
-      - uses: actions/setup-node@v4
-        with: { node-version: 22, cache: pnpm }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version-file: .node-version, cache: pnpm }
       - run: pnpm install --frozen-lockfile --ignore-scripts
-      - run: pnpm test
-        env:
-          TEST_DATABASE_URL: ${{ matrix.database != 'embedded' && 'postgres://postgres:test@localhost:5432/postgres' || '' }}
-  check:
-    runs-on: ubuntu-latest
+      - run: pnpm run test:database
+        env: { TEST_DATABASE_URL: 'postgres://postgres:test@localhost:5432/postgres' }
+
+  # What people install: the packed file and the image, not this folder. A file missing from one of them breaks only them.
+  install:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
-      - run: corepack enable
-      - uses: actions/setup-node@v4
-        with: { node-version: 22, cache: pnpm }
-      - run: pnpm install --frozen-lockfile --ignore-scripts
-      - run: pnpm run typecheck
-      - run: pnpm run lint
-  # The reranker with its real model and runtime, which are fetched and so left out of the tests above.
-  reranker:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - run: corepack enable
-      - uses: actions/setup-node@v4
-        with: { node-version: 22, cache: pnpm }
-      - run: pnpm install --frozen-lockfile --ignore-scripts
-      - run: pnpm exec vitest run tests/cross-encoder.test.ts
-        env: { TEST_RERANKER: '1' }
-  # What people install: the packed file, not this folder. A file missing from the package breaks only them.
-  package:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - run: corepack enable
-      - uses: actions/setup-node@v4
-        with: { node-version: 22, cache: pnpm }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version-file: .node-version, cache: pnpm }
       - run: pnpm install --frozen-lockfile --ignore-scripts
       - run: npm pack && npm install -g ./agent-memory-sdk-*.tgz
       - working-directory: ${{ runner.temp }}
@@ -67,10 +64,6 @@ jobs:
           agent-memory stop
       - if: failure()
         run: cat ~/.agent-memory/server.log
-  image:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
       # The steps of docs/self-hosting.md, a restart included.
       - run: |
           key=$(openssl rand -hex 24)
@@ -81,7 +74,7 @@ jobs:
           memory login http://127.0.0.1:7490
           memory remember "Uses metric units"
           docker compose restart server
-          docker compose up -d --wait
+          docker compose up -d --wait --no-recreate
           memory recall metric | tee /dev/stderr | grep -q "Uses metric units"
           # No word in common: this needs the word table to be in the image.
           memory recall "kilometres or miles" | tee /dev/stderr | grep -q "Uses metric units"
