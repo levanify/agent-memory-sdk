@@ -35,7 +35,11 @@ export async function settleMuted(sql: Sql, userId: string, muted: string[], add
     , replaced(id, heard) as (select id, bool_or(heard) from chain group by id)`;
   const back = (await sql.query<{ id: string }>(
     `${chain} select distinct on (f.space, coalesce(f.project, ''), f.text_hash) f.id from facts f join replaced r on r.id = f.id
-      where f.user_id = $1 and f.status = 'superseded' and not r.heard order by f.space, coalesce(f.project, ''), f.text_hash, f.until desc`, args)).rows.map((r) => r.id);
+      where f.user_id = $1 and f.status = 'superseded' and not r.heard
+        -- Said again since, and then forgotten, or replaced by somebody who is heard.
+        and not exists (select 1 from facts x where x.user_id = $1 and x.id <> f.id and x.space = f.space and coalesce(x.project, '') = coalesce(f.project, '') and x.text_hash = f.text_hash
+          and x.until >= f.until and (x.status = 'archived' or (x.status = 'superseded' and exists (select 1 from replaced h where h.id = x.id and h.heard))))
+      order by f.space, coalesce(f.project, ''), f.text_hash, f.until desc`, args)).rows.map((r) => r.id);
   if (back.length) {
     // The muted one may have said the same words since. There is room for one, and it is the one that is heard.
     const twins = (await sql.query<{ id: string; heir: string; muted: boolean }>(
