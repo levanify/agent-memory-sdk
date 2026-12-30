@@ -111,6 +111,7 @@ const WENT_WRONG: [Story][] = [
   [[{ do: 'say', by: 0, n: 0 }, { do: 'replace', by: 1, n: 1, which: 0 }, { do: 'say', by: 0, n: 0 }, { do: 'forget', which: 0 }, { do: 'mute' }]],
   [[{ do: 'say', by: 0, n: 1 }, { do: 'export' }, { do: 'erase', which: 0 }, { do: 'say', by: 0, n: 1 }, { do: 'replace', by: 0, n: 0, which: 0 }, { do: 'put back' }]],
   [[{ do: 'say', by: 0, n: 3 }, { do: 'replace', by: 1, n: 1, which: 0 }, { do: 'say', by: 0, n: 3 }, { do: 'replace', by: 0, n: 0, which: 1 }, { do: 'erase', which: 0 }, { do: 'mute' }]],
+  [[{ do: 'say', by: 0, n: 3 }, { do: 'replace', by: 1, n: 0, which: 0 }, { do: 'say', by: 1, n: 3 }, { do: 'replace', by: 0, n: 0, which: 0 }, { do: 'mute' }]],
 ];
 
 /** A model that finds in a turn what it is about, together with every other turn about the same. */
