@@ -132,21 +132,25 @@ it('what was erased, forgotten or replaced is never seen again, and nothing else
       let file: SavedRecord[] = [];
       // What the user knows. `gone` must not be seen, `kept` must be, and `hidden` was replaced by the one that can be muted.
       const [gone, kept, hidden, erased] = [new Set<string>(), new Set<string>(), new Set<string>(), new Set<string>()];
-      const before = new Map<string, Set<string>>();
       const turns = new Map<number, number>();
       const away = new Set<number>();
-      const older = (text: string, all = new Set<string>()): Set<string> => { for (const x of before.get(text) ?? []) if (!all.has(x)) older(x, all.add(x)); return all; };
       const leave = (text: string) => { gone.add(text); kept.delete(text); hidden.delete(text); };
       const last = new Map<string, number>();
       const unsure = new Set<string>();
       const said = (text: string, by: number) => { last.set(text, by); gone.delete(text); erased.delete(text); hidden.delete(text); if (by === 0) kept.add(text); };
       /** What a fact had replaced and is not there beside it. What is there again stands on its own from now on. */
-      const history = (text: string, now: { text: string }[]) => [...older(text)].filter((x) => {
-        if (x === text) return false;
-        if (!now.some((f) => f.text === x)) return true;
-        if (muted) hidden.delete(x); else if (last.get(x) === 1) kept.delete(x);
-        return false;
-      });
+      const history = async (id: string, now: { text: string }[]) => {
+        const all = (await records(await owner())).filter((r) => r.type === 'fact');
+        const line = new Set([id]);
+        for (let size = 0; size < line.size;) { size = line.size; for (const r of all) if (r.replacedBy && line.has(r.replacedBy)) line.add(r.id); }
+        const itself = all.find((r) => r.id === id)?.text;
+        return [...new Set(all.filter((r) => line.has(r.id)).map((r) => r.text))].filter((x) => {
+          if (x === itself) return false;
+          if (!now.some((f) => f.text === x)) return true;
+          if (muted) hidden.delete(x); else if (last.get(x) === 1) kept.delete(x);
+          return false;
+        });
+      };
       const owner = async () => (await p.at(null)).owner;
       const active = async (m: Memory) => (await m.facts({ status: 'active', limit: 500 })).facts;
       const listed = async () => (await active(await owner())).sort((a, b) => a.text.localeCompare(b.text));
@@ -171,14 +175,13 @@ it('what was erased, forgotten or replaced is never seen again, and nothing else
             const all = now.filter((f) => f.text !== thing(s.n));
             const old = all[s.which % (all.length || 1)];
             if (!old) continue;
-            const { status } = await memory.remember({ text: thing(s.n), replaces: [old.id] });
-            if (status !== 'active') continue;
+            const older = s.by === 0 ? await history(old.id, now) : [];
+            await memory.remember({ text: thing(s.n), replaces: [old.id] });
             said(thing(s.n), s.by);
-            before.set(thing(s.n), (before.get(thing(s.n)) ?? new Set()).add(old.text));
             if (s.by === 1) hidden.add(old.text);
             else {
               leave(old.text);
-              for (const x of history(old.text, now)) if (x !== thing(s.n)) leave(x);
+              for (const x of older) if (x !== thing(s.n)) leave(x);
             }
           }
         } else if (s.do === 'mute') {
@@ -195,10 +198,11 @@ it('what was erased, forgotten or replaced is never seen again, and nothing else
           const f = all[s.which % (all.length || 1)];
           if (!f) continue;
           if (s.do === 'forget') { await (await owner()).archive(f.id); leave(f.text); continue; }
+          const older = await history(f.id, all);
           await (await owner()).eraseFact(f.id, false);
           leave(f.text); erased.add(f.text);
           // What it had replaced goes too. The same words may stay where they were said another time.
-          for (const x of history(f.text, all)) { kept.delete(x); hidden.delete(x); unsure.add(x); }
+          for (const x of older) { kept.delete(x); hidden.delete(x); unsure.add(x); }
         } else {
           const all = [...turns.keys()];
           const n = all[s.which % (all.length || 1)];
