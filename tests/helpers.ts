@@ -1,12 +1,15 @@
 import { randomBytes } from 'node:crypto';
 import { openAsBlob } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import type { People } from '@agent-access/client';
 import { pretendPeople, type Pretend } from '@agent-access/client/testing';
+import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import pg from 'pg';
 import { openDb, type Db } from '../src/core/db.js';
 import type { Distiller, Embedder } from '../src/core/models.js';
 import { Service, type ServiceOptions } from '../src/core/service.js';
 import { callers, SCOPES } from '../src/server/callers.js';
+import { createApp } from '../src/server/http.js';
 import type { Scope } from '../src/types.js';
 import { TEMPLATE } from './template.js';
 
@@ -69,6 +72,25 @@ export async function openTest({ credits = null, ...options }: Partial<ServiceOp
     return { id, cookie, at, ...await at(null) };
   };
   return { service, people, pretend, person, close: async () => { await service.close(); await drop(); } };
+}
+
+/** The server over HTTP, without a port. */
+export async function openApp({ service, people }: Pick<Awaited<ReturnType<typeof openTest>>, 'service' | 'people'>) {
+  const logs: string[] = [];
+  const app = await createApp({ service, people, origin, webDir: fileURLToPath(new URL('../web', import.meta.url)), log: (line) => logs.push(line) });
+  return {
+    app, logs,
+    send: async (path: string, init?: RequestInit): Promise<Response> => app.request(`${origin}${path}`, init),
+    /** For a client that takes the place of `fetch`. */
+    fetch: (async (url: string | URL | Request, init?: RequestInit) => app.request(url instanceof URL ? url.href : url, init)) as typeof fetch,
+  };
+}
+export type App = Awaited<ReturnType<typeof openApp>>;
+
+export async function connectMcp(app: App, token: string, headers: Record<string, string> = {}): Promise<Client> {
+  const client = new Client({ name: 'test', version: '1' });
+  await client.connect(new StreamableHTTPClientTransport(new URL(`${origin}/mcp`), { fetch: app.fetch, requestInit: { headers: { authorization: `Bearer ${token}`, ...headers } } }));
+  return client;
 }
 
 export type Answered = { facts?: object[]; outdated?: object[]; said_again?: number[] };
