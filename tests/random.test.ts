@@ -191,7 +191,7 @@ it('what was erased, forgotten or replaced is never seen again, and nothing else
           await (await owner()).eraseEvents(s.do === 'erase turn' ? { ids: found.flatMap((r) => ('id' in r ? [r.id] : [])) } : { platform: 'codex', session: `s${n % 2}` });
           for (const r of found) if (r.type === 'event') { away.add(Number(r.turn)); turns.delete(Number(r.turn)); erased.add(r.assistant); }
           // Also what a muted agent had said there, and what is reported of it later.
-          if (s.do === 'erase session') for (const x of [0, 1, 2, 3, 4, 5]) if (x % 2 === n % 2) { away.add(x); turns.delete(x); }
+          if (s.do === 'erase session') for (const x of [0, 1, 2, 3, 4, 5]) if (x % 2 === n % 2) { away.add(x); turns.delete(x); erased.add(`answer ${x}`); }
         }
         await check(s.do);
         const all = JSON.stringify((await records(await owner())).filter((r) => r.type !== 'erased'));
