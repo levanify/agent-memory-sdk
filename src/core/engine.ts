@@ -384,11 +384,11 @@ export class Memory {
          and id in (select event_id from fact_sources where user_id = $1 and fact_id = any($3::text[]))`, [user, events, derived]);
     await sql.query('update facts set replaced_by = null where user_id = $1 and replaced_by = any($2::text[])', [user, goneFacts]);
     await sql.query('update facts set disputes = null where user_id = $1 and disputes = any($2::text[])', [user, goneFacts]);
-    const f = await sql.query<{ id: string; text_hash: string }>('delete from facts where user_id = $1 and id = any($2::text[]) returning id, text_hash', [user, goneFacts]);
+    const f = await sql.query<{ id: string; text_hash: string; status: string; until: Date | null }>('delete from facts where user_id = $1 and id = any($2::text[]) returning id, text_hash, status, until', [user, goneFacts]);
     const e = await sql.query<{ key: string; hash: string; at: Date }>('delete from events where user_id = $1 and id = any($2::text[]) returning source_key as key, text_hash as hash, at', [user, events]);
     const asked = new Set(facts);
-    await markFacts(sql, user, f.rows.filter((x) => asked.has(x.id)).map((x) => x.text_hash), true);
-    await markFacts(sql, user, f.rows.filter((x) => !asked.has(x.id)).map((x) => x.text_hash), false);
+    await markFacts(sql, user, f.rows.filter((x) => asked.has(x.id)), true);
+    await markFacts(sql, user, f.rows.filter((x) => !asked.has(x.id)), false);
     await mark(sql, user, e.rows);
     await this.audit(sql, 'erase', [...events, ...goneFacts]);
     return { events: e.count, facts: f.count, requeued: requeued.count, readBy };
