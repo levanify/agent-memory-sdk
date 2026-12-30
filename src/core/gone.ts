@@ -28,27 +28,29 @@ export const turnIsGone = async (sql: Sql, userId: string, t: TurnId): Promise<b
   (await sql.query(`select 1 from tombstones where user_id = $1 and (source_key = $2 or (${SAME_WORDS}) or (source_key = $5 and at >= $4)) limit 1`,
     [userId, t.key, hashText(t.user, t.assistant), t.at, sessionMark(t.platform, t.session)])).count > 0;
 
-/** Whether an import should leave a fact out: it was erased, or this space has it forgotten, waiting for the user, or replaced since. */
-export const factIsGone = async (sql: Sql, userId: string, { space, text, since }: { space: string; text: string; since: Date | null }): Promise<boolean> => {
-  const hash = factHash(text);
-  return await marked(sql, userId, hash, since, [drawnFact(hash)]) || (await sql.query(
-    `select 1 from facts where user_id = $1 and space = $2 and text_hash = $3 and (status in ('archived', 'disputed') or (status = 'superseded' and ($4::timestamptz is null or until >= $4))) limit 1`,
-    [userId, space, hash, since])).count > 0;
-};
-/** The same for a fact that the model drew from turns that are here, the last of them from `said`. */
-export const drawnIsGone = async (sql: Sql, userId: string, { space, text, said }: { space: string; text: string; said: Date }): Promise<boolean> => {
-  const hash = factHash(text);
-  return await marked(sql, userId, hash, said) || (await sql.query(
-    `select 1 from facts where user_id = $1 and space = $2 and text_hash = $3 and (status = 'archived' or (status = 'superseded' and until >= $4::timestamptz)) limit 1`, [userId, space, hash, said])).count > 0;
-};
-/** For a line of our own export, which brings its history with it: only what was erased. */
-export const savedFactIsGone = (sql: Sql, userId: string, f: { text: string; since: Date; sources: string[]; turns: string[] }): Promise<boolean> => {
-  const hash = factHash(f.text);
-  return marked(sql, userId, hash, f.since, [drawnFact(hash), ...f.sources.map(turnMark), ...f.turns]);
-};
-const marked = async (sql: Sql, userId: string, hash: string, since: Date | null, keys: string[] = []): Promise<boolean> =>
+/** Where a fact would stand. The same words in another space or project are another fact. */
+interface Place { space: string; project: string | null; text: string }
+
+/** Whether an import should leave a fact out: it was erased, or is forgotten here, waits for the user, or was replaced since. */
+export const factIsGone = async (sql: Sql, userId: string, f: Place & { since: Date | null }): Promise<boolean> =>
+  await marked(sql, userId, f.text, f.since, [drawnFact(factHash(f.text))])
+  || closed(sql, userId, f, `status in ('archived', 'disputed') or (status = 'superseded' and ($5::timestamptz is null or until >= $5))`, f.since);
+/** The same for a fact that the model drew from turns that are here, the last of them from `said`. Which project it is about is only the model's guess. */
+export const drawnIsGone = async (sql: Sql, userId: string, f: Place & { said: Date }): Promise<boolean> =>
+  await marked(sql, userId, f.text, f.said) || await closed(sql, userId, f, `status = 'superseded' and until >= $5`, f.said)
+  || (await sql.query(`select 1 from facts where user_id = $1 and space = $2 and text_hash = $3 and status = 'archived' limit 1`, [userId, f.space, factHash(f.text)])).count > 0;
+/** For a line of our own export, which brings its history with it: what was erased, and what was closed here after that line was written. */
+export const savedFactIsGone = async (sql: Sql, userId: string, f: Place & { status: string; since: Date; createdAt: Date; sources: string[]; turns: string[] }): Promise<boolean> =>
+  await marked(sql, userId, f.text, f.since, [drawnFact(factHash(f.text)), ...f.sources.map(turnMark), ...f.turns])
+  || (f.status === 'active' && closed(sql, userId, f, `status in ('archived', 'superseded') and until > $5`, f.createdAt));
+
+/** `condition` is about the same fact here, and about `date` as $5. */
+const closed = async (sql: Sql, userId: string, f: Place, condition: string, date: Date | null): Promise<boolean> =>
+  (await sql.query(`select 1 from facts where user_id = $1 and space = $2 and coalesce(project, '') = coalesce($3, '') and text_hash = $4 and (${condition}) limit 1`,
+    [userId, f.space, f.project, factHash(f.text), date])).count > 0;
+const marked = async (sql: Sql, userId: string, text: string, since: Date | null, keys: string[] = []): Promise<boolean> =>
   (await sql.query('select 1 from tombstones where user_id = $1 and (source_key = any($2::text[]) or (source_key = $3 and (at is null or $4::timestamptz is null or at >= $4))) limit 1',
-    [userId, keys, erasedFact(hash), since])).count > 0;
+    [userId, keys, erasedFact(factHash(text)), since])).count > 0;
 
 /** Somebody said it again. */
 export const isBack = (sql: Sql, userId: string, hash: string): Promise<unknown> =>

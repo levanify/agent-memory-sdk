@@ -144,7 +144,7 @@ export class Memory {
     }
     return this.write(async (sql) => {
       const space = imported?.space ?? this.who.writeSpace;
-      if (imported && await factIsGone(sql, this.who.userId, { space, text: f.text, since: f.since ?? null })) throw new MemoryError('conflict', 'The user erased, forgot or replaced this fact.');
+      if (imported && await factIsGone(sql, this.who.userId, { space, project: f.project ?? null, text: f.text, since: f.since ?? null })) throw new MemoryError('conflict', 'The user erased, forgot or replaced this fact.');
       const id = await insertFact(sql, {
         userId: this.who.userId, clientId: this.who.clientId, platform: imported?.platform ?? this.who.platform, space,
         project: f.project ?? null, text: f.text, kind: f.kind, trust, since: f.since ?? new Date(), requireActive: this.who.delegated === true, replaces: f.replaces, sources: [], distilledBy: null, muted: view.muted,

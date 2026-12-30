@@ -289,13 +289,13 @@ export class DistillWorker {
         if (!sources.length || !text || text.length > MAX_FACT_CHARS) continue;
         const projects = new Set(sources.map((e) => e.project));
         const latest = sources.reduce((a, b) => (a.at > b.at ? a : b));
+        const project = f.only_this_project && projects.size === 1 ? latest.project : null;
         // Reading the same turns again does not change what the user did with a fact since.
-        if (await drawnIsGone(sql, userId, { space: batch.space, text, said: latest.at })) continue;
+        if (await drawnIsGone(sql, userId, { space: batch.space, project, text, said: latest.at })) continue;
         const since = f.since && !Number.isNaN(Date.parse(f.since)) ? new Date(f.since) : latest.at;
         await insertFact(sql, {
-          userId, clientId: latest.client_id, platform: latest.platform, space: batch.space,
-          project: f.only_this_project && projects.size === 1 ? latest.project : null,
-          text, kind: f.kind, trust: Math.min(...sources.map(derivedTrust), saidByUser(f.quote, sources) ? TRUST.user : TRUST.agent),
+          userId, clientId: latest.client_id, platform: latest.platform, space: batch.space, project, text, kind: f.kind,
+          trust: Math.min(...sources.map(derivedTrust), saidByUser(f.quote, sources) ? TRUST.user : TRUST.agent),
           since, replaces: f.replaces.flatMap((n) => batch.known[n - 1]?.id ?? []), sources: sources.map((e) => e.id), distilledBy: this.model.name, muted: batch.muted,
         });
         added++;
