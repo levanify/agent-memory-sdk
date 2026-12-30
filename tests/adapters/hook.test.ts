@@ -141,7 +141,17 @@ describe('staying out of the way', () => {
     expect(server.calls).toEqual([]);
   });
 
-  // What the platforms run is the command line, so this and the next test start there.
+  // What the platforms run is the command line, so this and the next two tests start there.
+  it('answers as the command that a platform runs', async () => {
+    const child = spawn(process.execPath, ['--import', 'tsx', 'src/cli.ts', 'hook', 'claude-code', 'prompt'], { env: { PATH: process.env.PATH, HOME: home, AGENT_MEMORY_TIMEOUT_MS: '60000' } });
+    let out = '';
+    child.stdout.on('data', (d) => { out += d; });
+    const s = scenario('claude-code', repo);
+    child.stdin.end(JSON.stringify(s.events.prompt));
+    expect(await new Promise((resolve) => child.on('close', resolve))).toBe(0);
+    expect(s.injected.prompt!(JSON.parse(out))).toBe(server.recall.text);
+  });
+
   it('exits 0 and on time as a process, even if stdin never closes', async () => {
     const began = Date.now();
     const child = spawn(process.execPath, ['--import', 'tsx', 'src/cli.ts', 'hook', 'claude-code', 'stop'], { env: { PATH: process.env.PATH, HOME: home, AGENT_MEMORY_TIMEOUT_MS: '200' }, stdio: ['pipe', 'pipe', 'pipe'] });

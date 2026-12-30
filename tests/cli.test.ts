@@ -109,7 +109,7 @@ it('says at once why it cannot start, and leaves nothing behind', async ({ here:
 it('gives you your own memory back after using another server', async ({ here, there }) => {
   const [mine, theirs] = [await freePort(), await freePort()];
   await here.run(['start', '--port', mine]);
-  await here.run(['remember', 'Mine alone']);
+  await here.run(['remember', 'Mine', 'alone']); // without quotes
   await there.run(['start', '--port', theirs]);
   expect((await here.run(['login', `http://127.0.0.1:${theirs}`], there.ownerKey())).code).toBe(0);
   expect((await here.run(['recall', 'mine alone'])).text).toContain('Nothing found');

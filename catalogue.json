@@ -218,6 +218,7 @@
     ],
     "hook": [
       "tests/adapters/hook.test.ts: briefs, recalls and saves one turn",
+      "tests/adapters/hook.test.ts: answers as the command that a platform runs",
       "tests/adapters/hook.test.ts: exits 0 and on time as a process, even if stdin never closes"
     ],
     "help": [
