@@ -61,4 +61,13 @@ person allows it.
 
 `recall` names the page of the Memory panel in `_meta.ui.resourceUri`, for apps that show MCP Apps. The result of every tool says in
 `structuredContent` that it is `personal`, with ids and no words of the memory, and in `_meta.kit.writable` whether this connection may
-change something. When Agent Access is used, it is told of each call in an organization: the tool, how it ended and how long it took.
+change something.
+
+## What Agent Access is told
+
+Everything an agent does in an organization is reported, over MCP and over this API alike: what it did, how that ended and how long
+it took. It never says on which record. What reads (`/v1/brief`, `/v1/recall`, `/v1/items`, and the lists of facts and sessions) counts
+as `recall`, saving a fact as `remember`, and archiving one as `forget`.
+
+`POST /v1/events` is not reported: hooks send every turn of a conversation there, and no agent decides to. Neither is `GET /v1/me`,
+which reads nothing of a memory, nor a try of an agent at what only the owner may do, which is always `forbidden`.

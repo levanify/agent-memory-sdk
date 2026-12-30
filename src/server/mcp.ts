@@ -4,15 +4,15 @@
  * connection, and offers only what the user allowed it.
  */
 import { readFileSync } from 'node:fs';
-import type { Done } from '@agent-access/client';
 import type { KitTool } from '@agent-kit/product';
 import { panelPage } from '@agent-kit/product/page';
 import { McpServer, type ToolAnnotations } from '@modelcontextprotocol/server';
 import { z } from 'zod';
 import { FactKind, MAX_FACT_CHARS, MemoryError } from '../types.js';
 import type { Memory } from '../core/engine.js';
-import { forLog, SORRY, wrongInput } from '../core/problem.js';
+import { forLog, SORRY } from '../core/problem.js';
 import { VERSION } from '../version.js';
+import { type Action, type Do, refusal } from './doing.js';
 
 /** Some hosts read only the first 512 characters, so those must be enough on their own. */
 export const INSTRUCTIONS = `The user's own memory, shared by all their AI agents (Claude, Codex, ChatGPT and others).
@@ -29,28 +29,20 @@ const kit = { v: 1, actionVersion: 1 } satisfies KitTool;
 /** What an agent reads, and `data` for programs: ids and states, never words of the memory. */
 interface Answer { text: string; data: Record<string, unknown> }
 
-/**
- * `report` tells Agent Access that a tool was used and how that ended. It never says on which record, because a memory
- * is its person's own.
- */
-export function mcpServer(memory: Memory, scopes: readonly string[], report: (done: Pick<Done, 'action' | 'outcome' | 'ms'>) => void, log: (line: string) => void): McpServer {
+export function mcpServer(act: Do, scopes: readonly string[], log: (line: string) => void): McpServer {
   const server = new McpServer({ name: 'agent-memory', version: VERSION, title: 'Agent Memory' }, { instructions: INSTRUCTIONS });
   const writable = scopes.includes('write');
 
   /** Every tool passes here. What it takes is checked here too, so that a wrong call is refused and reported like any other. */
-  function tool<T extends z.ZodType<object>>(name: string, { input, ...about }: { title: string; description: string; input: T; annotations: ToolAnnotations; _meta: { kit: KitTool; ui?: { resourceUri: string } } }, run: (input: z.output<T>) => Promise<Answer>): void {
+  function tool<T extends z.ZodType<object>>(name: Action, { input, ...about }: { title: string; description: string; input: T; annotations: ToolAnnotations; _meta: { kit: KitTool; ui?: { resourceUri: string } } }, run: (memory: Memory, input: z.output<T>) => Promise<Answer>): void {
     const answered = ({ text, data }: Answer) => ({ content: [{ type: 'text' as const, text }], structuredContent: { version: 1, personal: true, ...data } });
     server.registerTool(name, { ...about, inputSchema: unchecked(input) }, async (given: object) => {
-      const from = performance.now();
-      const done = (outcome: Done['outcome']) => { report({ action: name, outcome, ms: performance.now() - from }); };
       try {
-        const answer = await run(input.parse(given));
-        done('ok');
+        const answer = await act(name, (memory) => run(memory, input.parse(given)));
         // The panel offers to change something only if it may.
         return { ...answered(answer), _meta: { kit: { writable } } };
       } catch (e) {
-        const refused = e instanceof MemoryError ? e : e instanceof z.ZodError ? new MemoryError('invalid', wrongInput(e)) : undefined;
-        done(refused ? 'refused' : 'failed');
+        const refused = refusal(e);
         if (!refused) log(`${name} failed: ${forLog(e)}`);
         // A panel goes on showing what it has when only the call was wrong. When a record is gone it does not.
         const harmless = refused?.code === 'invalid' || refused?.code === 'conflict';
@@ -72,7 +64,7 @@ export function mcpServer(memory: Memory, scopes: readonly string[], report: (do
         project: z.string().max(200).optional().describe('Name of the project or repository, to rank its memories higher.'),
       }),
       annotations: { readOnlyHint: true, openWorldHint: false },
-    }, async ({ query, id, project }) => {
+    }, async (memory, { query, id, project }) => {
       if (id) return { text: describe(await memory.open(id)), data: { ids: [id] } };
       if (!query?.trim()) {
         const brief = await memory.brief({ project, budget: 1200 }, true);
@@ -96,7 +88,7 @@ export function mcpServer(memory: Memory, scopes: readonly string[], report: (do
       replaces: z.array(z.string().max(100)).max(20).optional().describe('Ids (f_...) of facts this makes out of date.'),
     }),
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
-  }, async (input) => {
+  }, async (memory, input) => {
     const { id, status } = await memory.remember({ ...input, kind: input.kind ?? 'note' });
     return {
       text: status === 'disputed'
@@ -112,7 +104,7 @@ export function mcpServer(memory: Memory, scopes: readonly string[], report: (do
     description: 'Stop using a remembered fact, when the user asks for that. Find its id with recall first. The fact is hidden from every agent; the user can restore it or erase it for good in the dashboard.',
     input: z.object({ id: z.string().max(100).describe('The fact\'s id, f_...') }),
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
-  }, async ({ id }) => {
+  }, async (memory, { id }) => {
     if (!id.startsWith('f_')) throw new MemoryError('invalid', 'Only facts (f_...) can be forgotten here. To erase a conversation, the user can open the dashboard.');
     const fact = await memory.archive(id);
     return { text: `Forgotten: "${fact.text}". It can still appear in past conversations; the user can erase those in the dashboard.`, data: { status: 'forgotten' } };

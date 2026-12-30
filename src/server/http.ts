@@ -1,7 +1,7 @@
 /** The HTTP face: who is calling, what they sent, and which engine call answers it. No rules live here. */
 import { readdir, readFile } from 'node:fs/promises';
 import { extname, join, relative, sep } from 'node:path';
-import { AccessError, type Done, type Identity, type People, traceOf } from '@agent-access/client';
+import { AccessError, type People } from '@agent-access/client';
 import { createMcpHandler } from '@modelcontextprotocol/server';
 import { Hono, type Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
@@ -9,13 +9,11 @@ import { HTTPException } from 'hono/http-exception';
 import { matchedRoutes } from 'hono/route';
 import { z } from 'zod';
 import { type Connecting, type Me, BriefQuery, ClientChange, EventInput, FactChange, FactInput, FactsQuery, ImportInput, MemoryError, PageQuery, RecallQuery, SessionsQuery } from '../types.js';
-import type { Principal } from '../core/connections.js';
-import type { Memory } from '../core/engine.js';
 import { forLog, forPerson, SORRY, wrongInput } from '../core/problem.js';
 import type { Service } from '../core/service.js';
-import type { Whose } from '../core/whose.js';
 import { VERSION } from '../version.js';
-import { callers } from './callers.js';
+import { callers, type Found } from './callers.js';
+import { UNTOLD } from './doing.js';
 import { mcpServer } from './mcp.js';
 
 export interface HttpOptions {
@@ -34,14 +32,14 @@ const MB = 1024 * 1024;
 const MAX_AT_ONCE = 4;
 const MAX_WAITING = 60;
 
-type Env = { Variables: { who: Principal; identity: Identity; whose: Whose; memory: Memory } };
+type Env = { Variables: Found };
 
 const SessionRef = PageQuery.extend({ platform: z.string().min(1), session: z.string().min(1) });
 
 export async function createApp(o: HttpOptions): Promise<Hono<Env>> {
   const { service, people, log = () => {} } = o;
   const { connections } = service;
-  const caller = callers(people, connections);
+  const caller = callers(people, service);
   const secure = o.origin.startsWith('https://');
   const app = new Hono<Env>();
 
@@ -88,7 +86,7 @@ export async function createApp(o: HttpOptions): Promise<Hono<Env>> {
     c.set('who', found.who);
     c.set('identity', found.identity);
     c.set('whose', found.whose);
-    c.set('memory', service.memory(found.who));
+    c.set('act', found.act);
     await inTurn(found.who.userId, next);
     return undefined;
   });
@@ -122,21 +120,21 @@ export async function createApp(o: HttpOptions): Promise<Hono<Env>> {
     } satisfies Me);
   });
   app.get('/v1/connecting', async (c) => { owner(c); return c.json(await people.connecting(c.var.identity) satisfies Connecting); });
-  app.post('/v1/events', async (c) => c.json(await c.var.memory.ingest((await body(c, z.object({ events: z.array(EventInput).min(1).max(100) }))).events)));
-  app.get('/v1/brief', async (c) => c.json(await c.var.memory.brief(query(c, BriefQuery))));
-  app.post('/v1/recall', async (c) => c.json(await c.var.memory.recall(await body(c, RecallQuery))));
-  app.get('/v1/items/:id', async (c) => c.json(await c.var.memory.open(c.req.param('id'))));
+  app.post('/v1/events', (c) => c.var.act(UNTOLD, async (m) => c.json(await m.ingest((await body(c, z.object({ events: z.array(EventInput).min(1).max(100) }))).events))));
+  app.get('/v1/brief', (c) => c.var.act('recall', async (m) => c.json(await m.brief(query(c, BriefQuery)))));
+  app.post('/v1/recall', (c) => c.var.act('recall', async (m) => c.json(await m.recall(await body(c, RecallQuery)))));
+  app.get('/v1/items/:id', (c) => c.var.act('recall', async (m) => c.json(await m.open(c.req.param('id')))));
 
-  app.get('/v1/facts', async (c) => c.json(await c.var.memory.facts(query(c, FactsQuery))));
-  app.post('/v1/facts', async (c) => c.json({ fact: await c.var.memory.remember(await body(c, FactInput)) }));
-  app.post('/v1/facts/:id/archive', async (c) => c.json({ fact: await c.var.memory.archive(c.req.param('id')) }));
-  app.patch('/v1/facts/:id', async (c) => c.json({ fact: await c.var.memory.revise(c.req.param('id'), await body(c, FactChange)) }));
-  app.delete('/v1/facts/:id', async (c) => c.json(await c.var.memory.eraseFact(c.req.param('id'), c.req.query('sources') === 'true')));
+  app.get('/v1/facts', (c) => c.var.act('recall', async (m) => c.json(await m.facts(query(c, FactsQuery)))));
+  app.post('/v1/facts', (c) => c.var.act('remember', async (m) => c.json({ fact: await m.remember(await body(c, FactInput)) })));
+  app.post('/v1/facts/:id/archive', (c) => c.var.act('forget', async (m) => c.json({ fact: await m.archive(c.req.param('id')) })));
+  app.patch('/v1/facts/:id', (c) => c.var.act(UNTOLD, async (m) => c.json({ fact: await m.revise(c.req.param('id'), await body(c, FactChange)) })));
+  app.delete('/v1/facts/:id', (c) => c.var.act(UNTOLD, async (m) => c.json(await m.eraseFact(c.req.param('id'), c.req.query('sources') === 'true'))));
 
-  app.get('/v1/sessions', async (c) => c.json(await c.var.memory.sessions(query(c, SessionsQuery))));
-  app.get('/v1/sessions/events', async (c) => { const r = query(c, SessionRef); return c.json({ events: await c.var.memory.session(r.platform, r.session, r) }); });
-  app.delete('/v1/sessions', async (c) => c.json(await c.var.memory.eraseEvents(query(c, SessionRef))));
-  app.delete('/v1/events/:id', async (c) => c.json(await c.var.memory.eraseEvents({ ids: [c.req.param('id')] })));
+  app.get('/v1/sessions', (c) => c.var.act('recall', async (m) => c.json(await m.sessions(query(c, SessionsQuery)))));
+  app.get('/v1/sessions/events', (c) => c.var.act('recall', async (m) => { const r = query(c, SessionRef); return c.json({ events: await m.session(r.platform, r.session, r) }); }));
+  app.delete('/v1/sessions', (c) => c.var.act(UNTOLD, async (m) => c.json(await m.eraseEvents(query(c, SessionRef)))));
+  app.delete('/v1/events/:id', (c) => c.var.act(UNTOLD, async (m) => c.json(await m.eraseEvents({ ids: [c.req.param('id')] }))));
 
   app.get('/v1/clients', async (c) => c.json({ clients: await connections.list(owner(c).userId) }));
   app.patch('/v1/clients/:id', async (c) => c.json({ client: await connections.update(owner(c).userId, c.req.param('id'), await body(c, ClientChange)) }));
@@ -154,36 +152,36 @@ export async function createApp(o: HttpOptions): Promise<Hono<Env>> {
     return c.json(r);
   });
 
-  app.get('/v1/export', async (c) => {
+  app.get('/v1/export', (c) => c.var.act(UNTOLD, async (m) => {
     owner(c);
     const day = new Date().toISOString().slice(0, 10);
     if (c.req.query('format') === 'markdown') {
-      return c.body(await c.var.memory.exportMarkdown(), 200, { 'content-type': 'text/markdown; charset=utf-8', 'content-disposition': `attachment; filename="memory-${day}.md"` });
+      return c.body(await m.exportMarkdown(), 200, { 'content-type': 'text/markdown; charset=utf-8', 'content-disposition': `attachment; filename="memory-${day}.md"` });
     }
-    const lines = c.var.memory.exportLines()[Symbol.asyncIterator]();
+    const lines = m.exportLines()[Symbol.asyncIterator]();
     const encoder = new TextEncoder();
     const stream = new ReadableStream<Uint8Array>({
       async pull(s) { const n = await lines.next(); if (n.done) s.close(); else s.enqueue(encoder.encode(n.value)); },
       async cancel() { await lines.return?.(); },
     });
     return c.body(stream, 200, { 'content-type': 'application/x-ndjson; charset=utf-8', 'content-disposition': `attachment; filename="memory-${day}.jsonl"` });
-  });
-  app.post('/v1/import', async (c) => {
+  }));
+  app.post('/v1/import', (c) => c.var.act(UNTOLD, async (m) => {
     owner(c);
     const b = await body(c, ImportInput);
     const from = { platform: b.platform, space: b.space };
-    const result = b.events.length ? await c.var.memory.ingest(b.events, from) : { stored: 0, duplicates: 0, erased: 0 };
-    const back = b.records.length ? await c.var.memory.restore(b.records) : null;
+    const result = b.events.length ? await m.ingest(b.events, from) : { stored: 0, duplicates: 0, erased: 0 };
+    const back = b.records.length ? await m.restore(b.records) : null;
     if (back) for (const k of ['stored', 'duplicates', 'erased'] as const) result[k] += back[k];
     let facts = back?.facts ?? 0;
     for (const f of b.facts) {
-      try { await c.var.memory.remember(f, from); facts++; } catch (e) {
+      try { await m.remember(f, from); facts++; } catch (e) {
         if (!(e instanceof MemoryError && e.code === 'conflict')) throw e;
         result.erased++;
       }
     }
     return c.json({ ...result, facts });
-  });
+  }));
   app.all('/v1/*', () => { throw new MemoryError('not_found', 'No such address.'); });
 
   // -- MCP, for agents and chat apps
@@ -191,9 +189,8 @@ export async function createApp(o: HttpOptions): Promise<Hono<Env>> {
   app.all('/mcp', async (c) => {
     const found = await caller.agent(c.req.raw);
     if (found instanceof Response) return found;
-    const { who, identity } = found;
-    const report = (done: Done) => people.record(identity, { ...done, trace: traceOf(c.req.raw) });
-    const mcp = createMcpHandler(() => mcpServer(service.memory(who), who.scopes, report, log), { onerror: (e) => log(`mcp: ${forLog(e)}`) });
+    const { who, act } = found;
+    const mcp = createMcpHandler(() => mcpServer(act, who.scopes, log), { onerror: (e) => log(`mcp: ${forLog(e)}`) });
     return inTurn(who.userId, () => mcp.fetch(c.req.raw));
   });
 

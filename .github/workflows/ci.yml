@@ -74,7 +74,7 @@ jobs:
           memory login http://127.0.0.1:7490
           memory remember "Uses metric units"
           docker compose restart server
-          docker compose up -d --wait
+          docker compose up -d --wait --no-recreate
           memory recall metric | tee /dev/stderr | grep -q "Uses metric units"
           # No word in common: this needs the word table to be in the image.
           memory recall "kilometres or miles" | tee /dev/stderr | grep -q "Uses metric units"

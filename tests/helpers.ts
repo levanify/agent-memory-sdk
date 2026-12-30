@@ -45,7 +45,7 @@ export async function openTest({ credits = null, ...options }: Partial<ServiceOp
   const pretend = pretendPeople({ origin, resource: `${origin}/mcp`, scopes: SCOPES });
   const people = peopleOf(pretend, credits);
   const service = await Service.open({ people, ...options, database });
-  const caller = callers(people, service.connections);
+  const caller = callers(people, service);
 
   const person = async (name = 'Ada', ...organizations: string[]) => {
     const { id, cookie } = pretend.person(name, ...organizations);

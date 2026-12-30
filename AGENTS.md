@@ -24,7 +24,8 @@ or option without a present need.
 | How something is found and ranked | `src/core/search.ts`, with numbers from [evals](evals/README.md) before and after |
 | How turns become facts | `src/core/distill.ts` |
 | A table, column or index | a new entry at the end of `MIGRATIONS` in `src/core/schema.ts` |
-| What an agent reads of a tool, and reports to Agent Access | `src/server/mcp.ts` |
+| What an agent reads of a tool | `src/server/mcp.ts` |
+| What Agent Access is told of what agents do | `src/server/doing.ts` |
 | The panel beside a chat | `web/panel.js` |
 | The dashboard | `web/js/` |
 | An address of the API | `src/server/http.ts`, `MemoryClient` in `src/client/index.ts`, `docs/http-api.md` |
@@ -41,7 +42,7 @@ or option without a present need.
 | Every method of the client library and every address has an example. It runs for the person, for agents with each right, for strangers, and twice | types, `tests/actions.test.ts` |
 | Everything that others use is in `catalogue.json` with a test that fails when it breaks | `tests/catalogue.test.ts`, `scripts/standard.mjs` |
 | Nothing of a memory gets into the log, an error or a report | `tests/private.test.ts`, `tests/mcp.test.ts`, `tests/architecture.test.ts` |
-| Each call of a tool is reported once, also when it was refused or failed, and never on which record | `tests/mcp.test.ts` |
+| What an agent does is reported once, by every door, also when it was refused or failed, and never on which record | `tests/mcp.test.ts`, `tests/architecture.test.ts` |
 | A released tool stays as it is, or raises its `actionVersion` | `tests/mcp.test.ts` |
 | A released migration never changes. Add its hash to the test when it is released | `tests/database.test.ts` |
 | Each table has few places that write to it, and few places use the connection that sees everybody | `tests/architecture.test.ts` |

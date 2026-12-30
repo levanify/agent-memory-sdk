@@ -31,6 +31,10 @@ it('few places use the connection that sees everybody', () => {
     .toEqual(['src/core/connections.ts', 'src/core/distill.ts', 'src/core/engine.ts', 'src/core/service.ts', 'src/server/http.ts']);
 });
 
+it('nobody reaches a memory without saying what they do', () => {
+  expect(having('src/server/', /\.memory\(/), 'Use act() from callers.ts, with the name of the tool. It tells Agent Access what an agent did.').toEqual(['src/server/callers.ts']);
+});
+
 it('the server logs nothing that others wrote', () => {
   const lines = [...code('src/core/'), ...code('src/server/')].flatMap(({ file, text }) => text.split('\n').filter((line) => /(?:\blog\(|console\.).*\.(?:message|stack)\b/.test(line)).map(() => file));
   // These run before there is a memory to read: starting the server, and fetching the model of the reranker.
