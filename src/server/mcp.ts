@@ -98,6 +98,9 @@ export function mcpServer(act: Do, scopes: readonly string[], log: (line: string
     };
   });
 
+  // What it does not find it cannot name.
+  if (!scopes.includes('read')) return server;
+
   tool('forget', {
     title: 'Forget',
     _meta: { kit },

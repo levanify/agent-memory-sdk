@@ -18,11 +18,11 @@ it('each table has few places that write to it', () => {
     audit: ['src/core/engine.ts'],
     clients: ['src/core/connections.ts'], users: ['src/core/connections.ts'],
     distilling: ['src/core/distill.ts'], model_usage: ['src/core/distill.ts'],
-    events: ['src/core/distill.ts', 'src/core/engine.ts', 'src/core/transfer.ts'],
-    facts: ['src/core/distill.ts', 'src/core/engine.ts', 'src/core/facts.ts', 'src/core/transfer.ts'],
+    events: ['src/core/distill.ts', 'src/core/engine.ts', 'src/core/muting.ts', 'src/core/transfer.ts'],
+    facts: ['src/core/distill.ts', 'src/core/engine.ts', 'src/core/facts.ts', 'src/core/muting.ts', 'src/core/transfer.ts'],
     fact_sources: ['src/core/facts.ts', 'src/core/transfer.ts'],
     schema_version: ['src/core/db.ts'],
-    tombstones: ['src/core/engine.ts', 'src/core/transfer.ts'],
+    tombstones: ['src/core/gone.ts'],
   });
 });
 

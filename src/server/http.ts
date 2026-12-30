@@ -160,8 +160,20 @@ export async function createApp(o: HttpOptions): Promise<Hono<Env>> {
     }
     const lines = m.exportLines()[Symbol.asyncIterator]();
     const encoder = new TextEncoder();
+    // Before the answer has begun, a failure can still be answered like any other.
+    let first: IteratorResult<string> | undefined = await lines.next();
     const stream = new ReadableStream<Uint8Array>({
-      async pull(s) { const n = await lines.next(); if (n.done) s.close(); else s.enqueue(encoder.encode(n.value)); },
+      async pull(s) {
+        try {
+          const n = first ?? await lines.next();
+          first = undefined;
+          if (n.done) s.close(); else s.enqueue(encoder.encode(n.value));
+        } catch (e) {
+          log(`GET /v1/export failed: ${forLog(e)}`);
+          // The web server prints this one itself.
+          s.error(new Error(SORRY));
+        }
+      },
       async cancel() { await lines.return?.(); },
     });
     return c.body(stream, 200, { 'content-type': 'application/x-ndjson; charset=utf-8', 'content-disposition': `attachment; filename="memory-${day}.jsonl"` });

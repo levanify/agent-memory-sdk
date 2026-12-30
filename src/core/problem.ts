@@ -20,6 +20,8 @@ export const SORRY = 'Something went wrong on the server.';
 const isPlain = (e: unknown): e is Error => e instanceof Problem || e instanceof MemoryError || e instanceof AccessError;
 
 export const forPerson = (e: unknown): string => (isPlain(e) ? e.message : SORRY);
+/** To keep with the memory. Without their words, which may quote a turn that is erased one day. */
+export const forLater = (e: unknown): string => (e instanceof Problem ? e.ours : forPerson(e));
 export function forLog(e: unknown): string {
   if (e instanceof Problem) return e.ours;
   if (isPlain(e)) return e.message;

@@ -153,9 +153,9 @@ describe('a panel learns from an answer', () => {
   });
 });
 
-it('an agent that may only write is offered nothing to read', async () => {
+it('an agent that may only write is offered nothing to read, nor to forget what it cannot find', async () => {
   const { mcp } = await inOrganization(['write']);
-  expect((await mcp.listTools()).tools.map((x) => x.name)).toEqual(['remember', 'forget']);
+  expect((await mcp.listTools()).tools.map((x) => x.name)).toEqual(['remember']);
   expect((await mcp.listResources()).resources).toEqual([]);
   expect((await mcp.callTool({ name: 'recall', arguments: {} }).catch((e: Error) => ({ isError: true, content: [{ text: e.message }] }))).isError).toBe(true);
   await mcp.close();

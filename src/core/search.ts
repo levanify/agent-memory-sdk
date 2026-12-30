@@ -184,7 +184,7 @@ async function show(sql: Sql, userId: string, view: View, chosen: Ranked[], weig
   const events = new Map((await sql.query<EventRow>(`select ${EVENT_COLUMNS} from events e where e.user_id = $1 and e.id = any($2::text[])`, [userId, found])).rows.map((r) => [r.id, r]));
   const facts = new Map((await sql.query<{ id: string; text: string; space: string; platform: string; was_id: string | null; was: string | null; was_until: Date | null }>(
     `select f.id, f.text, f.space, f.platform, o.id as was_id, o.text as was, o.until as was_until from facts f
-       left join lateral (select id, text, until from facts p where p.user_id = f.user_id and p.replaced_by = f.id and ${visible('p', 3, 4)} order by p.until desc limit 1) o on true
+       left join lateral (select id, text, until from facts p where p.user_id = f.user_id and p.replaced_by = f.id and p.status = 'superseded' and ${visible('p', 3, 4)} order by p.until desc limit 1) o on true
       where f.user_id = $1 and f.id = any($2::text[])`, [userId, found, view.spaces, view.muted])).rows.map((r) => [r.id, r]));
   const out: RecallItem[] = [];
   const ids: string[] = [];

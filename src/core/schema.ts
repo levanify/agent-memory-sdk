@@ -191,4 +191,9 @@ delete from clients where role = 'owner';
 alter table clients add column agent text;
 update clients set agent = id::text;
 alter table clients add unique nulls not distinct (user_id, agent), drop column role, drop column channel, drop column revoked_at;
+`, `
+-- For asking whether the same words are here already.
+create index facts_text on facts (user_id, text_hash);
+-- It used to hold what the provider of a model answered, which can quote a turn that was erased since.
+update distilling set last_error = null;
 `];

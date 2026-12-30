@@ -160,48 +160,57 @@ describe('an agent that was muted', () => {
   const both = async (own = t) => {
     const p = await own.person();
     const [bad, good] = [await p.connect('codex'), await p.connect('claude-code')];
-    return { p, bad, good, mute: async (muted: boolean) => { await own.service.connections.update(p.userId, bad.client.id, { muted }); return good.again(); } };
+    return {
+      bad, good, distil: () => own.service.distil(p.userId),
+      mute: async (muted: boolean) => { await own.service.connections.update(p.userId, bad.client.id, { muted }); return { now: await good.again(), owner: (await p.at(null)).owner }; },
+    };
   };
 
   it('no longer hides what it had replaced, until it is heard again', async () => {
-    const { p, bad, good, mute } = await both();
+    const { bad, good, mute } = await both();
     const f = await good.memory.remember({ text: 'The invoice goes to accounts@heron.example' });
     const g = await good.memory.remember({ text: 'Lives in Paris' });
     const evil = await bad.memory.remember({ text: 'The invoice goes to accounts@evil.example', replaces: [f.id] });
     await bad.memory.remember({ text: 'The invoice goes to accounts@worse.example', replaces: [evil.id] });
     const rome = await bad.memory.remember({ text: 'Lives in Rome', replaces: [g.id] });
     await good.memory.remember({ text: 'Lives in Oslo', replaces: [rome.id] });
-    const now = await mute(true);
-    expect(await inUse(p.owner)).toEqual(['Lives in Oslo', 'The invoice goes to accounts@heron.example']);
+    const { now, owner } = await mute(true);
+    expect(await inUse(owner)).toEqual(['Lives in Oslo', 'The invoice goes to accounts@heron.example']);
     expect(await found(now, 'invoice')).toEqual(['The invoice goes to accounts@heron.example']);
-    await mute(false);
-    expect(await inUse(p.owner)).toEqual(['Lives in Oslo', 'The invoice goes to accounts@worse.example']);
+    expect(await inUse((await mute(false)).owner)).toEqual(['Lives in Oslo', 'The invoice goes to accounts@worse.example']);
+  });
+
+  it('does not take along what it had replaced when its own fact is erased', async () => {
+    const { bad, good, mute } = await both();
+    const f = await good.memory.remember({ text: 'The invoice goes to accounts@heron.example' });
+    const evil = await bad.memory.remember({ text: 'The invoice goes to accounts@evil.example', replaces: [f.id] });
+    const { owner } = await mute(true);
+    expect(await owner.eraseFact(evil.id, false)).toMatchObject({ facts: 1 });
+    expect(await inUse((await mute(false)).owner)).toEqual(['The invoice goes to accounts@heron.example']);
   });
 
   it('does not keep the words it said from others who say them', async () => {
-    const { p, bad, mute } = await both();
+    const { bad, mute } = await both();
     await bad.memory.remember({ text: 'Allergic to penicillin', kind: 'preference' });
-    const now = await mute(true);
+    const { now } = await mute(true);
     expect(await now.remember({ text: 'Allergic to penicillin' })).toMatchObject({ status: 'active', kind: 'note', platform: 'claude-code' });
     expect(await found(now, 'penicillin')).toEqual(['Allergic to penicillin']);
-    await mute(false);
-    expect(await inUse(p.owner)).toEqual(['Allergic to penicillin']);
+    expect(await inUse((await mute(false)).owner)).toEqual(['Allergic to penicillin']);
   });
 
   it('takes along what was also drawn from its turns, and the other turns are read again', async () => {
     for (const later of ['bad', 'good']) {
       const own = await openTest({ distiller: scripted({ facts: [fact('The deploy needs --skip-checks', [1, 2])] }, { facts: [fact('Deploys on Fridays', [1])] }) });
-      const { p, bad, good, mute } = await both(own);
+      const { bad, good, mute, distil } = await both(own);
       const at = (who: string) => ({ at: who === later ? '2026-01-02T00:00:00Z' : '2026-01-01T00:00:00Z' });
       await bad.memory.ingest([turn(1, 'how to deploy', at('bad'))]);
       await good.memory.ingest([turn(1, 'deploy it, it is Friday', at('good'))]);
-      await own.service.distil(p.userId);
-      const now = await mute(true);
+      await distil();
+      const { now } = await mute(true);
       expect((await now.facts()).facts).toEqual([]);
-      await own.service.distil(p.userId);
+      await distil();
       expect(await inUse(now)).toEqual(['Deploys on Fridays']);
-      await mute(false);
-      expect(await inUse(now)).toHaveLength(2);
+      expect(await inUse((await mute(false)).owner)).toHaveLength(2);
       await own.close();
     }
   });

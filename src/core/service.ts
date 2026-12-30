@@ -45,9 +45,11 @@ export class Service {
     const db = typeof o.database === 'string' ? await openDb(o.database) : o.database;
     // Vectors from different models cannot be compared, so a change of model starts them over.
     for (const t of ['events', 'facts']) await db.admin.query(`update ${t} set embedding = null, embedding_model = null where embedding_model <> $1`, [embedder.name]);
-    return new Service(db, distiller, embedder, o.reranker ?? null, {
+    const service = new Service(db, distiller, embedder, o.reranker ?? null, {
       people: o.people, price: o.price ?? DEFAULT_PRICE, monthlyTokenLimit: o.monthlyTokenLimit === undefined ? DEFAULT_MONTHLY_TOKENS : o.monthlyTokenLimit,
     });
+    await service.connections.settleAll();
+    return service;
   }
 
   memory(who: Principal): Memory { return new Memory(this.db, { embedder: this.embedder, reranker: this.reranker }, who); }
