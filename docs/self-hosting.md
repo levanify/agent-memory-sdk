@@ -114,6 +114,11 @@ With `and organization = 'org_...'` it is only what they kept there.
 
 Back up Postgres as usual. Something a person erased stays in old backups until they expire, so keep them no longer than you promise.
 
-To upgrade, start the new image. The first container to start migrates the tables and the others wait. An older image refuses to run on newer tables.
+To upgrade, start the new image. The first container to start migrates the tables and the others wait. An older image refuses to run on newer tables, so copy the database first if you may want to go back:
+
+- **Postgres:** stop the containers and run `pg_dump -Fc "$AGENT_MEMORY_DATABASE_URL" > before.dump`. To go back, make an empty database on the same server, run `pg_restore -d <its address> before.dump`, and start the older image with that address.
+- **Embedded:** run `agent-memory stop` and `cp -R ~/.agent-memory/data ~/.agent-memory/data-before`. To go back, stop it again, put that folder in the place of `data`, and start the older version.
+
+What was saved after the copy is not in it.
 
 A person can move between any two servers: export in the settings of the dashboard, and put the file back there on the other. With an owner key, `agent-memory export memory.jsonl` and `agent-memory import memory.jsonl` do the same. Everything arrives as it was: dates, trust, history, links from facts to their turns, and the list of what was erased. What a muted connection wrote stays behind. Because trust is restored too, import only a file you exported yourself. Connections do not move; connect your agents again.

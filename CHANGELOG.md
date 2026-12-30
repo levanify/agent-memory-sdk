@@ -5,6 +5,11 @@ The newest version first. A release takes its notes from here. Earlier notes are
 
 ## 0.9.0
 
+- **Copy the database before you upgrade: 0.8.0 does not open it afterwards.** Do this while 0.8.0 is still installed. On
+  your own computer: `agent-memory stop`, then `cp -R ~/.agent-memory/data ~/.agent-memory/data-0.8.0`. With Postgres, stop
+  the containers, then `pg_dump -Fc "$AGENT_MEMORY_DATABASE_URL" > agent-memory-0.8.0.dump`. How to go back is in
+  [self-hosting](docs/self-hosting.md#people-backups-upgrades). Delete the copy when you no longer need it: it still holds
+  what you erase later.
 - **The Memory panel comes from this server.** Chat apps that show MCP Apps open it with `recall`: search, open, remember and
   forget. A connection that may only read is offered no change.
 - **Admins see that agents used memory, never what.** Each time an agent recalls, remembers or forgets something in an
