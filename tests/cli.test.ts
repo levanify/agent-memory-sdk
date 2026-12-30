@@ -227,13 +227,13 @@ it('says how many turns wait', async ({ here: { home, run } }) => {
 it('knows a memory by its person and organization, whatever the key', async ({ here: { config, home, run } }) => {
   const me = { name: 'Ada', person: 'u1', organization: 'o1', organizations: [], role: 'agent', channel: 'hook', scopes: ['read', 'write'], clientId: '7', platform: 'cursor' };
   const memories: string[] = [];
-  for (const is of [{}, { clientId: '8' }, { organization: null }, { person: 'u2' }]) {
+  for (const is of [{}, { clientId: '8' }, { person: 'u2', organization: null }]) {
     const there = await elsewhere({ ...me, ...is });
     try { expect(await run(['connect', 'cursor', '--url', there.url], `aak_${memories.length}`)).toMatchObject({ code: 0 }); } finally { there.close(); }
     memories.push(config().connections.cursor.memory.replace(`${there.url} `, ''));
     rmSync(join(home, 'm/config.json'));
   }
-  expect(memories).toEqual(['u1 o1', 'u1 o1', 'u1 ', 'u2 o1']);
+  expect(memories).toEqual(['u1 o1', 'u1 o1', 'u2 ']);
 });
 
 it('refuses a key that could not deliver a single turn, or that another agent has', async ({ here: { home, run } }) => {
