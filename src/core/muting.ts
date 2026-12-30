@@ -38,7 +38,7 @@ export async function settleMuted(sql: Sql, userId: string, muted: string[], add
       where f.user_id = $1 and f.status = 'superseded' and not r.heard
         -- Said again since, and then forgotten, or replaced by somebody who is heard.
         and not exists (select 1 from facts x where x.user_id = $1 and x.id <> f.id and x.space = f.space and coalesce(x.project, '') = coalesce(f.project, '') and x.text_hash = f.text_hash
-          and x.until >= f.until and (x.status = 'archived' or (x.status = 'superseded' and exists (select 1 from replaced h where h.id = x.id and h.heard))))
+          and x.until >= f.until and (x.status = 'archived' or (x.status = 'superseded' and (x.closed_by::text <> all($2::text[]) or exists (select 1 from replaced h where h.id = x.id and h.heard)))))
       order by f.space, coalesce(f.project, ''), f.text_hash, f.until desc`, args)).rows.map((r) => r.id);
   if (back.length) {
     // The muted one may have said the same words since. There is room for one, and it is the one that is heard.

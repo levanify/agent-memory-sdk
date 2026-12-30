@@ -235,7 +235,7 @@ it('what was erased, forgotten or replaced is never seen again, and nothing else
       const all = await records(await owner());
       if (all.length) await elsewhere.owner.restore(all);
       expect((await active(elsewhere.owner)).map((f) => f.text).sort()).toEqual((await listed()).map((f) => f.text));
-    }), { ...times(18), examples: WENT_WRONG });
+    }), { ...times(20), examples: WENT_WRONG });
   } finally { await own.close(); }
 });
 
