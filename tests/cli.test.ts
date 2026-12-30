@@ -219,9 +219,13 @@ it('says how many turns wait', async ({ here: { home, run } }) => {
   await run(['connect', 'cursor']);
   for (let i = 0; i < 7; i++) writeFileSync(join(home, `m/spool/cursor.${connectionFor('cursor', { AGENT_MEMORY_HOME: join(home, 'm') })!.memory}.${i}.json`), '{}');
   writeFileSync(join(home, 'm/spool/cursor.another.1.json'), '{}');
+  // As 0.8.0 named them.
+  for (const file of ['codex.1', 'codex.2', 'cursor.1']) writeFileSync(join(home, `m/spool/${file}.json`), '{}');
   const { text } = await run(['status']);
   expect(text).toMatch(/cursor: 7 turns not sent yet.*connect cursor/);
   expect(text).toContain('cursor: 1 turn kept back, because it was meant for another memory');
+  expect(text).toMatch(/codex: 2 turns from before version 0\.9 cannot be sent.*agent-memory import codex/);
+  expect(text).toMatch(/cursor: 1 turn from before version 0\.9 cannot be sent.*spool/);
 });
 
 it('knows a memory by its person and organization, whatever the key', async ({ here: { config, home, run } }) => {

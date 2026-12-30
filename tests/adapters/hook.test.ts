@@ -314,6 +314,37 @@ it('sends a turn that waits only to the memory it was meant for, also with a new
   expect(got(first)).not.toContain('four/four');
 });
 
+it('still sends what waits after connecting again with the same key, now that the server says which memory it is', async () => {
+  const say = async (n: string) => { await run('codex', 'prompt', { session_id: n, turn_id: n, prompt: `Said ${n}` }); await run('codex', 'stop', { session_id: n, turn_id: n, last_assistant_message: 'ok' }); };
+  const known = { url: server.url, token: 'key', memory: 'mine', home };
+  connect('codex', { url: server.url, token: 'key', home });
+  const before = connectionFor('codex', env)!.memory;
+  server.mode = 'error';
+  await say('one');
+  connect('codex', { ...known, dryRun: true });
+  expect(backlog(['codex'], env)).toMatchObject([{ turns: 1, held: 0 }]);
+  connect('codex', known);
+  expect(backlog(['codex'], env)).toMatchObject([{ turns: 1, held: 0 }]);
+  // A hook that began before writes under the old name, also about a turn that waits under the new one already.
+  const turn = { session: 'one', turn: 'one', user: 'Said one' };
+  enqueue('codex', connectionFor('codex', env)!.memory, { ...turn, assistant: 'the new file' }, env);
+  enqueue('codex', before, { ...turn, assistant: 'the old file' }, env);
+  connect('codex', known);
+  connect('codex', known);
+  expect(spooled().map((f) => (JSON.parse(readFileSync(join(memory(), 'spool', f), 'utf8')) as { assistant: string }).assistant)).toEqual(expect.arrayContaining(['the new file', 'the old file']));
+  expect(backlog(['codex'], env)).toMatchObject([{ held: 0 }]);
+  server.mode = 'ok';
+  await say('two');
+  expect([...server.turns.keys()].sort()).toEqual(['one/one', 'two/two']);
+  expect(spooled()).toEqual([]);
+
+  // The same key at another address opens something else.
+  server.mode = 'error';
+  await say('three');
+  connect('codex', { ...known, url: (await fakeServer()).url, memory: 'another' });
+  expect(backlog(['codex'], env)).toMatchObject([{ turns: 0, held: 1 }]);
+});
+
 it('keeps a turn that was reported again while its first version was being sent', async () => {
   const first = { session: 's', turn: 't', user: 'q', assistant: 'one' };
   enqueue('codex', 'mine', first, env);
