@@ -144,10 +144,14 @@ it('what was erased, forgotten or replaced is never seen again, and nothing else
       const unsure = new Set<string>();
       const said = (text: string, by: number) => { last.set(text, by); gone.delete(text); erased.delete(text); hidden.delete(text); if (by === 0) kept.add(text); };
       /** What a fact had replaced and is not there beside it. What is there again stands on its own from now on. */
-      const history = async (id: string, now: { text: string }[]) => {
+      const history = async (id: string, now: { text: string }[], copies = false) => {
         const all = (await records(await owner())).filter((r) => r.type === 'fact');
         const line = new Set([id]);
-        for (let size = 0; size < line.size;) { size = line.size; for (const r of all) if (r.replacedBy && line.has(r.replacedBy)) line.add(r.id); }
+        for (let size = 0; size < line.size;) {
+          size = line.size;
+          const words = new Set(all.filter((r) => line.has(r.id)).map((r) => r.text));
+          for (const r of all) if ((r.replacedBy && line.has(r.replacedBy)) || (copies && words.has(r.text))) line.add(r.id);
+        }
         const itself = all.find((r) => r.id === id)?.text;
         return [...new Set(all.filter((r) => line.has(r.id)).map((r) => r.text))].filter((x) => {
           if (x === itself) return false;
@@ -210,7 +214,7 @@ it('what was erased, forgotten or replaced is never seen again, and nothing else
           const f = all[s.which % (all.length || 1)];
           if (!f) continue;
           if (s.do === 'forget') { await (await owner()).archive(f.id); leave(f.text); continue; }
-          const older = await history(f.id, all);
+          const older = await history(f.id, all, true);
           await (await owner()).eraseFact(f.id, false);
           leave(f.text); erased.add(f.text);
           // What it had replaced goes too. The same words may stay where they were said another time.
