@@ -331,9 +331,9 @@ export class Memory {
     this.mustBeOwner();
     return this.write(async (sql) => {
       const fact = await this.factRow(sql, id);
-      // What it replaced goes too, or the thing being forgotten stays in its history.
+      // Every copy of its words, hidden ones too, and what they replaced. Otherwise the thing being forgotten stays in its history.
       const chain = (await sql.query<{ id: string }>(
-        `with recursive line(id) as (select $2::text union select f.id from facts f join line l on f.user_id = $1 and f.replaced_by = l.id) select id from line`, [this.who.userId, fact.id])).rows.map((r) => r.id);
+        `with recursive line(id) as (select id from facts where user_id = $1 and text_hash = $2 union select f.id from facts f join line l on f.user_id = $1 and f.replaced_by = l.id) select id from line`, [this.who.userId, hashText(fact.text)])).rows.map((r) => r.id);
       const events = sources
         ? (await sql.query<{ event_id: string }>('select distinct event_id from fact_sources where user_id = $1 and fact_id = any($2::text[])', [this.who.userId, chain])).rows.map((r) => r.event_id)
         : [];

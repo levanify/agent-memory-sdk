@@ -289,7 +289,7 @@ function eraseFact(fact, sources) {
       n > 0 && h('fieldset', null, h('legend', { class: 'sr' }, 'What to erase'),
         radio('what', 'fact', 'Only this memory', `${n === 1 ? 'The turn' : 'The turns'} it came from ${n === 1 ? 'stays' : 'stay'} in your timeline, where agents can still find ${n === 1 ? 'it' : 'them'}.`, true),
         radio('what', 'sources', `This memory and ${turns} it came from`, `Other memories drawn from ${n === 1 ? 'that turn' : 'those turns'} are erased too, so nothing is left here to learn it from again.`)),
-      h('p', { class: 'quiet' }, 'This cannot be undone, and earlier wordings of it are erased too. To hide it and be able to restore it, use Forget.'),
+      h('p', { class: 'quiet' }, 'This cannot be undone, and every copy and earlier wording of it is erased too. To hide it and be able to restore it, use Forget.'),
     ],
     erase: (data) => api.eraseFact(fact.id, data.get('what') === 'sources'),
   });
