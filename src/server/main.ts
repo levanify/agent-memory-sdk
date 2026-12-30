@@ -77,7 +77,7 @@ export async function runServer(s: ServerSettings, ready: () => void = () => {})
   server.close();
   if ('closeIdleConnections' in server) server.closeIdleConnections();
   // A model call can take minutes. Its lease runs out by itself, so there is no need to wait for it.
-  await Promise.race([service.close(), new Promise((r) => setTimeout(r, 8000))]);
+  await Promise.race([Promise.all([service.close(), s.people.recorded()]), new Promise((r) => setTimeout(r, 8000))]);
   process.exit(0);
 }
 

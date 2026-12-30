@@ -1,5 +1,5 @@
 /** Who sent a request, and which memory it reaches. Everything about people comes from Agent Access. */
-import type { Identity, People } from '@agent-access/client';
+import type { AgentIdentity, Identity, People } from '@agent-access/client';
 import type { Caller, Connections, Principal } from '../core/connections.js';
 import { mayOpen, type Whose } from '../core/whose.js';
 import { MemoryError, type Scope } from '../types.js';
@@ -42,7 +42,7 @@ export function callers(people: People, connections: Connections) {
     },
 
     /** The agent that sent this, in the one memory it was allowed, or the answer that makes it sign in. */
-    async agent(request: Request): Promise<{ who: Principal; identity: Identity; whose: Whose } | Response> {
+    async agent(request: Request): Promise<{ who: Principal; identity: AgentIdentity; whose: Whose } | Response> {
       const identity = await people.agent(request);
       if (identity instanceof Response) return identity;
       if (bearer(request)?.startsWith('kit_') && !identity.kit?.personal) throw new MemoryError('forbidden', 'Allow Memory separately before using it with Agent Kit.');

@@ -6,6 +6,7 @@ import { DEFAULT_PRICE, DistillWorker, type DistillOptions, type DistillResult }
 import { Memory } from './engine.js';
 import { builtIn, embedRows } from './meaning.js';
 import { distillerFrom, embedderFrom, type Distiller, type Embedder, type Reranker } from './models.js';
+import { forLog } from './problem.js';
 import type { Directory } from './whose.js';
 
 export interface ServiceOptions {
@@ -60,7 +61,7 @@ export class Service {
   /** Run the background work. Any number of processes may do this at once; the database keeps them apart. */
   startWorker(log: (message: string) => void): void {
     const work = () => {
-      this.working ??= this.tick(log).catch((e: Error) => log(`background work failed: ${e.message}`)).finally(() => { this.working = undefined; });
+      this.working ??= this.tick(log).catch((e: Error) => log(`background work failed: ${forLog(e)}`)).finally(() => { this.working = undefined; });
     };
     // At once: after an upgrade there may be a whole history to give vectors to.
     work();
@@ -69,13 +70,13 @@ export class Service {
   }
 
   async tick(log: (message: string) => void = () => {}): Promise<void> {
-    await this.embedPending().catch((e: Error) => log(`embedding failed, will retry: ${e.message}`));
+    await this.embedPending().catch((e: Error) => log(`embedding failed, will retry: ${forLog(e)}`));
     const worker = this.worker();
     if (!worker) return;
     const users = await worker.due();
     await Promise.all(Array.from({ length: USERS_AT_ONCE }, async () => {
       for (let u = users.shift(); u; u = users.shift()) {
-        const r = await worker.run(u).catch((e: Error) => { log(`distilling failed for user ${u}, will retry: ${e.message}`); return null; });
+        const r = await worker.run(u).catch((e: Error) => { log(`distilling failed for user ${u}, will retry: ${forLog(e)}`); return null; });
         if (r?.events) log(`distilled ${r.events} turns into ${r.facts} facts for user ${u}`);
       }
     }));

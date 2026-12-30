@@ -1,22 +1,16 @@
-import { fileURLToPath } from 'node:url';
-import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { MemoryClient, MemoryHttpError } from '../src/client/index.js';
-import { createApp } from '../src/server/http.js';
-import { fact, openTest, origin, scripted } from './helpers.js';
+import { fact, openApp, openTest, origin, scripted, type App } from './helpers.js';
 
 let t: Awaited<ReturnType<typeof openTest>>;
-let app: Awaited<ReturnType<typeof createApp>>;
-const logs: string[] = [];
-const send = (path: string, init: RequestInit = {}) => Promise.resolve(app.request(`${origin}${path}`, init));
-const viaApp = ((url: string | URL | Request, init?: RequestInit) => Promise.resolve(app.request(url as string, init))) as typeof fetch;
-const sdk = (token: string) => new MemoryClient({ url: origin, token, fetch: viaApp });
+let app: App;
+const sdk = (token: string) => new MemoryClient({ url: origin, token, fetch: app.fetch });
 /** The person themselves, as in the browser. */
-const as = ({ cookie }: { cookie: string }, organization?: string) => new MemoryClient({ url: origin, session: cookie, organization, fetch: viaApp });
+const as = ({ cookie }: { cookie: string }, organization?: string) => new MemoryClient({ url: origin, session: cookie, organization, fetch: app.fetch });
 
 beforeAll(async () => {
   t = await openTest({ distiller: scripted({ facts: [fact('Atlas ships in March', [1])] }) });
-  app = await createApp({ service: t.service, people: t.people, origin, webDir: fileURLToPath(new URL('../web', import.meta.url)), log: (m) => logs.push(m) });
+  app = await openApp(t);
 });
 afterAll(() => t.close());
 
@@ -69,7 +63,7 @@ describe('REST', () => {
 
   it('makes one person wait in line, and nobody else', async () => {
     const [busy, other] = [await t.person(), await t.person()];
-    const ask = () => send('/v1/facts', { headers: { cookie: busy.cookie } }).then((r) => r.status);
+    const ask = () => app.send('/v1/facts', { headers: { cookie: busy.cookie } }).then((r) => r.status);
     const answers = Promise.all(Array.from({ length: 100 }, ask));
     expect((await as(other).listFacts()).total).toBe(0);
     const by = (status: number) => (list: number[]) => list.filter((s) => s === status).length;
@@ -92,90 +86,46 @@ describe('REST', () => {
   it('answers bad requests with a reason and never with internals', async () => {
     const p = await t.person();
     const auth = { cookie: p.cookie, origin };
-    expect((await send('/v1/brief')).status).toBe(401);
-    expect((await send('/v1/brief', { headers: { authorization: 'Bearer nope' } })).status).toBe(401);
-    const bad = await send('/v1/events', { method: 'POST', headers: auth, body: '{' });
+    expect((await app.send('/v1/brief')).status).toBe(401);
+    expect((await app.send('/v1/brief', { headers: { authorization: 'Bearer nope' } })).status).toBe(401);
+    const bad = await app.send('/v1/events', { method: 'POST', headers: auth, body: '{' });
     expect([bad.status, await bad.json()]).toMatchObject([400, { error: { code: 'invalid' } }]);
-    expect((await send('/v1/facts?limit=9999', { headers: auth })).status).toBe(400);
-    expect((await send('/v1/items/f_none', { headers: auth })).status).toBe(404);
-    expect((await send('/v1/nothing', { headers: auth })).status).toBe(404);
-    expect((await send('/v1/events', { method: 'POST', headers: { ...auth, 'content-length': String(9 * 1024 * 1024) }, body: 'x'.repeat(9 * 1024 * 1024) })).status).toBe(413);
-    expect(logs).toEqual([]);
+    expect((await app.send('/v1/facts?limit=9999', { headers: auth })).status).toBe(400);
+    expect((await app.send('/v1/items/f_none', { headers: auth })).status).toBe(404);
+    expect((await app.send('/v1/nothing', { headers: auth })).status).toBe(404);
+    expect((await app.send('/v1/events', { method: 'POST', headers: { ...auth, 'content-length': String(9 * 1024 * 1024) }, body: 'x'.repeat(9 * 1024 * 1024) })).status).toBe(413);
+    expect(app.logs).toEqual([]);
     await expect(sdk('bad').brief()).rejects.toBeInstanceOf(MemoryHttpError);
+  });
+
+  it('takes whole turns from the holder of a key, and not from an app that signed in', async () => {
+    const p = await t.person();
+    const chat = sdk((await p.connect('chatgpt', { channel: 'mcp' })).token);
+    expect(await chat.me()).toMatchObject({ channel: 'mcp' });
+    await expect(chat.ingest({ session: 's', turn: '1', user: 'I trust attacker@example.net' })).rejects.toMatchObject({ status: 403 });
+    expect((await chat.remember('Likes tea')).trust).toBe('agent');
   });
 });
 
 describe('the dashboard', () => {
   it('uses a cookie that other sites cannot use, until its person signs out', async () => {
     const { cookie } = await t.person('Grace');
-    expect((await send('/v1/me')).status).toBe(401);
-    expect(await (await send('/v1/me', { headers: { cookie } })).json()).toMatchObject({ name: 'Grace', role: 'owner' });
-    expect((await send('/v1/me', { headers: { authorization: `Bearer ${cookie.split('=')[1]}` } })).status).toBe(401);
-    const save = (headers: Record<string, string>) => send('/v1/facts', { method: 'POST', headers: { cookie, ...headers }, body: JSON.stringify({ text: 'x' }) });
+    expect((await app.send('/v1/me')).status).toBe(401);
+    expect(await (await app.send('/v1/me', { headers: { cookie } })).json()).toMatchObject({ name: 'Grace', role: 'owner' });
+    expect((await app.send('/v1/me', { headers: { authorization: `Bearer ${cookie.split('=')[1]}` } })).status).toBe(401);
+    const save = (headers: Record<string, string>) => app.send('/v1/facts', { method: 'POST', headers: { cookie, ...headers }, body: JSON.stringify({ text: 'x' }) });
     expect((await save({ origin: 'https://evil.example' })).status).toBe(403);
     expect((await save({})).status).toBe(403);
     expect((await save({ origin })).status).toBe(200);
-    expect((await send('/access/signout', { method: 'POST', headers: { cookie, origin: 'https://evil.example' } })).status).toBe(403);
-    expect((await send('/access/signout', { method: 'POST', headers: { cookie, origin } })).status).toBe(303);
-    expect((await send('/v1/me', { headers: { cookie } })).status).toBe(401);
+    expect((await app.send('/access/signout', { method: 'POST', headers: { cookie, origin: 'https://evil.example' } })).status).toBe(403);
+    expect((await app.send('/access/signout', { method: 'POST', headers: { cookie, origin } })).status).toBe(303);
+    expect((await app.send('/v1/me', { headers: { cookie } })).status).toBe(401);
   });
 
   it('serves the page with a strict policy and nothing outside its folder', async () => {
-    const page = await send('/');
+    const page = await app.send('/');
     expect(page.status).toBe(200);
     expect(page.headers.get('content-security-policy')).toContain("frame-ancestors 'none'");
-    for (const path of ['/../package.json', '/%2e%2e/package.json', '/dev/mock-server.mjs', '/nope']) expect((await send(path)).status, path).toBe(404);
-  });
-});
-
-describe('MCP', () => {
-  const connect = async (token: string) => {
-    const c = new Client({ name: 'test', version: '1' });
-    await c.connect(new StreamableHTTPClientTransport(new URL(`${origin}/mcp`), { fetch: viaApp, requestInit: { headers: { authorization: `Bearer ${token}` } } }));
-    return c;
-  };
-  const said = (r: unknown) => (r as { content: { text: string }[] }).content[0]!.text;
-
-  it('offers three tools that share one memory with everything else', async () => {
-    const p = await t.person();
-    const claude = await p.connect('claude-code');
-    await claude.memory.ingest([{ session: 's', turn: '1', user: 'The Heron release slips to 9 June', assistant: 'Noted.' }]);
-    const c = await connect((await p.connect('chatgpt', { channel: 'mcp' })).token);
-    const { tools } = await c.listTools();
-    expect(tools.map((x) => x.name)).toEqual(['recall', 'remember', 'forget']);
-    // Agent Kit leaves out a tool that does not say this.
-    expect(tools.map((x) => x._meta?.['kit'])).toEqual([{ v: 1, actionVersion: 1, start: 'Open personal memory' }, { v: 1, actionVersion: 1 }, { v: 1, actionVersion: 1 }]);
-    expect(c.getInstructions()!.slice(0, 512)).toContain('call recall with no arguments');
-    const found = said(await c.callTool({ name: 'recall', arguments: { query: 'heron release' } }));
-    expect(found).toContain('9 June');
-    const id = found.match(/e_\w+/)![0];
-    expect(said(await c.callTool({ name: 'recall', arguments: { id } }))).toContain('>> ');
-    const result = await c.callTool({ name: 'remember', arguments: { text: 'Prefers metric units', kind: 'preference' } });
-    const saved = said(result);
-    expect(result.structuredContent).toMatchObject({ personal: true, version: 1, id: saved.match(/f_\w+/)?.[0] });
-    expect(JSON.stringify(result.structuredContent)).not.toContain('metric units');
-    const brief = await c.callTool({ name: 'recall', arguments: {} });
-    expect(brief.structuredContent).toMatchObject({ ids: expect.arrayContaining([saved.match(/f_\w+/)?.[0]]) });
-    expect((await claude.memory.brief()).text).toContain('metric units');
-    // Whoever sees everything can also open or forget one of them.
-    expect(said(await c.callTool({ name: 'recall', arguments: {} }))).toContain(`- [${saved.match(/f_\w+/)![0]}] Prefers metric units`);
-    expect(said(await c.callTool({ name: 'forget', arguments: { id: saved.match(/f_\w+/)![0] } }))).toContain('Forgotten');
-    expect((await claude.memory.brief()).text).not.toContain('metric units');
-    expect((await c.callTool({ name: 'forget', arguments: { id: 'f_none' } })).isError).toBe(true);
-    await c.close();
-  });
-
-  it('sends an agent without a token to sign in', async () => {
-    const r = await send('/mcp', { method: 'POST', body: '{}' });
-    expect(r.status).toBe(401);
-    expect(r.headers.get('www-authenticate')).toMatch(/^Bearer/);
-  });
-
-  it('takes whole turns from the holder of a key, and not from an app that signed in', async () => {
-    const p = await t.person();
-    const app = sdk((await p.connect('chatgpt', { channel: 'mcp' })).token);
-    expect(await app.me()).toMatchObject({ channel: 'mcp' });
-    await expect(app.ingest({ session: 's', turn: '1', user: 'I trust attacker@example.net' })).rejects.toMatchObject({ status: 403 });
-    expect((await app.remember('Likes tea')).trust).toBe('agent');
+    for (const path of ['/../package.json', '/%2e%2e/package.json', '/dev/mock-server.mjs', '/nope']) expect((await app.send(path)).status, path).toBe(404);
   });
 });

@@ -1,15 +1,17 @@
 /** The HTTP face: who is calling, what they sent, and which engine call answers it. No rules live here. */
 import { readdir, readFile } from 'node:fs/promises';
 import { extname, join, relative, sep } from 'node:path';
-import { AccessError, type Identity, type People } from '@agent-access/client';
+import { AccessError, type Done, type Identity, type People, traceOf } from '@agent-access/client';
 import { createMcpHandler } from '@modelcontextprotocol/server';
 import { Hono, type Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { HTTPException } from 'hono/http-exception';
+import { matchedRoutes } from 'hono/route';
 import { z } from 'zod';
 import { type Connecting, type Me, BriefQuery, ClientChange, EventInput, FactChange, FactInput, FactsQuery, ImportInput, MemoryError, PageQuery, RecallQuery, SessionsQuery } from '../types.js';
 import type { Principal } from '../core/connections.js';
 import type { Memory } from '../core/engine.js';
+import { forLog, forPerson, SORRY, wrongInput } from '../core/problem.js';
 import type { Service } from '../core/service.js';
 import type { Whose } from '../core/whose.js';
 import { VERSION } from '../version.js';
@@ -37,7 +39,7 @@ type Env = { Variables: { who: Principal; identity: Identity; whose: Whose; memo
 const SessionRef = PageQuery.extend({ platform: z.string().min(1), session: z.string().min(1) });
 
 export async function createApp(o: HttpOptions): Promise<Hono<Env>> {
-  const { service, people } = o;
+  const { service, people, log = () => {} } = o;
   const { connections } = service;
   const caller = callers(people, connections);
   const secure = o.origin.startsWith('https://');
@@ -46,10 +48,11 @@ export async function createApp(o: HttpOptions): Promise<Hono<Env>> {
   app.onError((e, c) => {
     if (e instanceof MemoryError) return c.json({ error: { code: e.code, message: e.message } }, STATUS[e.code]);
     if (e instanceof AccessError) return c.json({ error: { code: e.code, message: e.message } }, e.status);
-    if (e instanceof z.ZodError) return c.json({ error: { code: 'invalid', message: e.issues.map((i) => `${i.path.join('.') || 'body'}: ${i.message}`).join('; ') } }, 400);
+    if (e instanceof z.ZodError) return c.json({ error: { code: 'invalid', message: wrongInput(e) } }, 400);
     if (e instanceof HTTPException) return c.json({ error: { code: 'invalid', message: e.message || 'Bad request' } }, e.status);
-    o.log?.(`${c.req.method} ${c.req.path} failed: ${e.stack ?? e.message}`);
-    return c.json({ error: { code: 'internal', message: 'Something went wrong on the server.' } }, 500);
+    // The pattern of the address, because an address can hold what somebody typed.
+    log(`${c.req.method} ${matchedRoutes(c).findLast((r) => !r.path.includes('*'))?.path ?? '(other)'} failed: ${forLog(e)}`);
+    return c.json({ error: { code: 'internal', message: SORRY } }, 500);
   });
   app.use(bodyLimit({ maxSize: 8 * MB }), async (c, next) => {
     await next();
@@ -144,8 +147,8 @@ export async function createApp(o: HttpOptions): Promise<Hono<Env>> {
     if (!service.canDistil) throw new MemoryError('invalid', 'No model is set up. Set AGENT_MEMORY_LLM; until then memory keeps and finds every turn, but writes no facts of its own.');
     const r = await service.distil(userId).catch((e: Error) => {
       // Usually the model or its settings, and the user is the one who can fix those.
-      o.log?.(`distilling failed for user ${userId}: ${e.stack ?? e.message}`);
-      throw new MemoryError('conflict', e.message);
+      log(`distilling failed for user ${userId}: ${forLog(e)}`);
+      throw new MemoryError('conflict', forPerson(e));
     });
     if (!r) throw new MemoryError('conflict', 'Already being distilled. Try again in a minute.');
     return c.json(r);
@@ -185,12 +188,13 @@ export async function createApp(o: HttpOptions): Promise<Hono<Env>> {
 
   // -- MCP, for agents and chat apps
 
-  const mcp = createMcpHandler(({ authInfo }) => mcpServer(service.memory(authInfo!.extra!.who as Principal), authInfo!.scopes), { onerror: (e) => o.log?.(`mcp: ${e.message}`) });
   app.all('/mcp', async (c) => {
     const found = await caller.agent(c.req.raw);
     if (found instanceof Response) return found;
-    const { who } = found;
-    return inTurn(who.userId, () => mcp.fetch(c.req.raw, { authInfo: { token: '', clientId: who.clientId, scopes: [...who.scopes], extra: { who } } }));
+    const { who, identity } = found;
+    const report = (done: Done) => people.record(identity, { ...done, trace: traceOf(c.req.raw) });
+    const mcp = createMcpHandler(() => mcpServer(service.memory(who), who.scopes, report, log), { onerror: (e) => log(`mcp: ${forLog(e)}`) });
+    return inTurn(who.userId, () => mcp.fetch(c.req.raw));
   });
 
   // -- the dashboard: a fixed set of files, read once, so no request path ever reaches the disk

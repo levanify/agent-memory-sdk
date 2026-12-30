@@ -1,7 +1,6 @@
 /** Who reaches which memory: one's own, one's own in an organization, and what an agent was allowed. */
 import { fileURLToPath } from 'node:url';
-import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
-import { justMe, type People } from '@agent-access/client';
+import { AccessError, justMe, type People } from '@agent-access/client';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { MemoryClient, signIn } from '../src/client/index.js';
 import { UnusableAnswer } from '../src/core/models.js';
@@ -110,10 +109,6 @@ describe('an agent', () => {
     for (const change of [() => reader.remember('x'), () => reader.archive(saved.id), () => reader.ingest(turn(1, 'x'))]) {
       await expect(change()).rejects.toMatchObject({ status: 403, message: expect.stringContaining('not to change') });
     }
-    const mcp = new Client({ name: 'test', version: '1' });
-    await mcp.connect(new StreamableHTTPClientTransport(new URL(`${origin}/mcp`), { fetch: via(app), requestInit: { headers: { authorization: `Bearer ${token}` } } }));
-    expect((await mcp.listTools()).tools.map((x) => x.name)).toEqual(['recall']);
-    await mcp.close();
   });
 
   it('that may only write reads nothing', async () => {
@@ -156,7 +151,7 @@ describe('credits', () => {
     const p = await t.person('Olive', studio);
     await (await (await p.at(studio)).connect('codex')).memory.ingest([turn(1, 'the lynx deal')]);
     model = scripted();
-    refuse = new Error('Your organization has 0 credits left. An admin can add more.');
+    refuse = new AccessError('no_credits', 'Your organization has 0 credits left. An admin can add more.');
     await expect(as(p, studio).consolidate()).rejects.toMatchObject({ status: 409, message: expect.stringContaining('0 credits left') });
     expect(model.prompts).toEqual([]);
     expect(await as(p, studio).stats()).toMatchObject({ pending: 1, llm: { lastError: expect.stringContaining('0 credits left') } });

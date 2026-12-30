@@ -6,6 +6,7 @@
 import { readFileSync } from 'node:fs';
 import type { Sql } from './db.js';
 import { RejectedInput, type Embedder } from './models.js';
+import { failure, Problem } from './problem.js';
 
 const FOLDER = new URL('../../models/', import.meta.url);
 const SIZE = 256;
@@ -98,10 +99,10 @@ async function embedAll(embedder: Embedder, texts: string[]): Promise<(number[] 
   try {
     const vectors = await embedder.embed(texts);
     // Or the rest would be marked as done, without a vector, for good.
-    if (vectors.length !== texts.length) throw new Error(`${embedder.name} answered for ${vectors.length} of ${texts.length} texts.`);
+    if (vectors.length !== texts.length) throw new Problem(`${embedder.name} answered for ${vectors.length} of ${texts.length} texts.`);
     return vectors;
   } catch (e) {
-    if (!(e instanceof RejectedInput)) throw e;
+    if (!(e instanceof RejectedInput)) throw failure(embedder.name, e);
     if (texts.length === 1) return [null];
     const half = Math.ceil(texts.length / 2);
     return [...await embedAll(embedder, texts.slice(0, half)), ...await embedAll(embedder, texts.slice(half))];

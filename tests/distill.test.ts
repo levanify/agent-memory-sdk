@@ -177,7 +177,7 @@ describe('distilling', () => {
     const { t, p, agent } = await start(new Error('503'), { facts: [fact('Recovered', [1])] });
     await agent.memory.ingest([turn(1, 'remember me')]);
     await expect(t.service.distil(p.userId)).rejects.toThrow('503');
-    expect(await t.service.stats(p.userId)).toMatchObject({ pending: 1, llm: { lastError: '503' } });
+    expect(await t.service.stats(p.userId)).toMatchObject({ pending: 1, llm: { lastError: 'scripted failed (Error): 503' } });
     expect(await t.service.distil(p.userId)).toEqual({ events: 1, facts: 1 });
   });
 

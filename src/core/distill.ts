@@ -17,6 +17,7 @@ import { heard, wordPrefix } from './access.js';
 import { closeFacts, factKey, insertFact, oneWriter, saidAgain, wasErased } from './facts.js';
 import { EVENT_COLUMNS, type EventRow } from './records.js';
 import { RejectedInput, UnusableAnswer, type Completion, type Distiller, type Usage } from './models.js';
+import { failure, forPerson, Problem } from './problem.js';
 import { clip, day, estimateTokens, words } from './text.js';
 import { mayOpen, type Directory, type Whose } from './whose.js';
 
@@ -96,7 +97,7 @@ interface Batch { space: string; events: (EventRow & { text_hash: string })[]; k
 export interface DistillResult { events: number; facts: number }
 /** One pass over a user's pending turns. */
 interface Run {
-  userId: string; whose: Whose; lease: string; calls: number; worked: boolean; failures: number; lastError?: Error;
+  userId: string; whose: Whose; lease: string; calls: number; worked: boolean; failures: number; lastError?: Problem;
   /** Turns the model could not handle even alone. They are given up only if the model handled others. */
   suspects: Map<string, string>;
 }
@@ -138,8 +139,8 @@ export class DistillWorker {
         const batch = await this.db.asUser(userId, (sql) => this.next(sql, userId, muted, [...pass.suspects.keys()]));
         if (!batch) break;
         // Nobody is asking, so this has to: they may have left meanwhile, and then nobody reads this memory for them.
-        if (!await mayOpen(this.options.people, await this.options.people.identity(pass.whose.person), pass.whose)) throw new Error('This person is no longer in the organization that this memory belongs to.');
-        if (await this.overLimit(userId)) throw new Error('The monthly model limit is used up. New turns are kept and searchable, and will be distilled next month or when the limit is raised.');
+        if (!await mayOpen(this.options.people, await this.options.people.identity(pass.whose.person), pass.whose)) throw new Problem('This person is no longer in the organization that this memory belongs to.');
+        if (await this.overLimit(userId)) throw new Problem('The monthly model limit is used up. New turns are kept and searchable, and will be distilled next month or when the limit is raised.');
         const r = await this.distil(pass, batch);
         done.events += r.events;
         done.facts += r.facts;
@@ -155,7 +156,7 @@ export class DistillWorker {
       // Wait longer after each failure, up to a day. The turns stay pending.
       await this.db.admin.query(
         `update distilling set lease_until = null, failures = failures + 1, last_error = $3, retry_at = now() + make_interval(mins => least(1440, 2 ^ least(failures + 1, 11))::int)
-          where user_id = $1 and lease = $2`, [userId, lease, (e as Error).message.slice(0, 500)]);
+          where user_id = $1 and lease = $2`, [userId, lease, forPerson(e).slice(0, 500)]);
       throw e;
     }
     return done;
@@ -163,7 +164,7 @@ export class DistillWorker {
 
   /** One call of the model. The organization pays; what is only the person's has nobody to charge and is held by the monthly limit. */
   private async complete(pass: Run, user: string): Promise<Completion> {
-    const ask = () => this.model.complete({ system: SYSTEM, user, schema: SCHEMA });
+    const ask = () => this.model.complete({ system: SYSTEM, user, schema: SCHEMA }).catch((e: unknown) => { throw failure(this.model.name, e); });
     const { people: { credits }, price } = this.options;
     const { person, organization } = pass.whose;
     const cost = (u: Usage) => Math.ceil((u.inputTokens * price.input + u.outputTokens * price.output) / 1000) / 1000;
@@ -267,7 +268,7 @@ export class DistillWorker {
   /** Facts and "this was read" are saved together, or not at all. */
   private async save(userId: string, lease: string, batch: Batch, answer: z.infer<typeof Answer>): Promise<DistillResult> {
     const held = await this.db.admin.query('select 1 from distilling where user_id = $1 and lease = $2 and lease_until > now()', [userId, lease]);
-    if (!held.count) throw new Error('Took too long, and another worker took over.');
+    if (!held.count) throw new Problem('Took too long, and another worker took over.');
     return this.db.asUser(userId, async (sql) => {
       await oneWriter(sql, userId);
       const eventIds = batch.events.map((e) => e.id);
