@@ -109,6 +109,7 @@ const WENT_WRONG: [Story][] = [
   [[{ do: 'talk', by: 0, n: 3 }, { do: 'read' }, { do: 'talk', by: 0, n: 0 }, { do: 'forget', which: 0 }, { do: 'erase turn', which: 0 }]],
   [[{ do: 'say', by: 0, n: 0 }, { do: 'replace', by: 1, n: 1, which: 0 }, { do: 'say', by: 0, n: 0 }, { do: 'replace', by: 0, n: 1, which: 0 }, { do: 'mute' }]],
   [[{ do: 'say', by: 0, n: 0 }, { do: 'replace', by: 1, n: 1, which: 0 }, { do: 'say', by: 0, n: 0 }, { do: 'forget', which: 0 }, { do: 'mute' }]],
+  [[{ do: 'say', by: 0, n: 1 }, { do: 'export' }, { do: 'erase', which: 0 }, { do: 'say', by: 0, n: 1 }, { do: 'replace', by: 0, n: 0, which: 0 }, { do: 'put back' }]],
 ];
 
 /** A model that finds in a turn what it is about, together with every other turn about the same. */
@@ -232,7 +233,7 @@ it('what was erased, forgotten or replaced is never seen again, and nothing else
       const all = await records(await owner());
       if (all.length) await elsewhere.owner.restore(all);
       expect((await active(elsewhere.owner)).map((f) => f.text).sort()).toEqual((await listed()).map((f) => f.text));
-    }), { ...times(15), examples: WENT_WRONG });
+    }), { ...times(18), examples: WENT_WRONG });
   } finally { await own.close(); }
 });
 
