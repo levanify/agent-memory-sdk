@@ -48,6 +48,17 @@ describe('a forgotten fact', () => {
   });
 });
 
+it('what was replaced or forgotten in one project is not gone in another, by import and by an export put back', async () => {
+  const p = await t.person();
+  const [a] = await Promise.all(['a', 'b'].map((project) => p.owner.remember({ text: 'Uses pnpm', project })));
+  await p.owner.remember({ text: 'Uses yarn', project: 'a', replaces: [a!.id] });
+  await p.owner.remember({ text: 'Uses pnpm', project: 'c' }, file);
+  expect((await p.owner.facts({ status: 'active' })).facts.map((f) => `${f.project} ${f.text}`).sort()).toEqual(['a Uses yarn', 'b Uses pnpm', 'c Uses pnpm']);
+  const q = await t.person();
+  await q.owner.restore(await saved(p.owner));
+  expect((await q.owner.facts({ status: 'active' })).facts.map((f) => f.project).sort()).toEqual(['a', 'b', 'c']);
+});
+
 describe('an erased fact', () => {
   it('stays away by import also when it held a secret, which was never stored', async () => {
     const p = await t.person();
