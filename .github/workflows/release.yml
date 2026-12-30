@@ -1,24 +1,28 @@
-# A tag such as v0.1.0 becomes a release with the built package, which is what the README installs.
-# Write what changed for users in the message of the tag: git tag -a v0.1.0. Its first line is left out.
+# A tag such as v0.9.0 becomes a release with the built package, which is what the README installs.
+# What changed for users is in CHANGELOG.md, under the same number.
 name: release
 on:
   push: { tags: ['v*'] }
 permissions: { contents: write }
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
 jobs:
   package:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
-      - run: corepack enable
-      - uses: actions/setup-node@v4
-        with: { node-version: 22, cache: pnpm }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version-file: .node-version, cache: pnpm }
       - run: pnpm install --frozen-lockfile --ignore-scripts
       - run: test "v$(node -p 'require("./package.json").version')" = "$GITHUB_REF_NAME"
       - run: pnpm run check
       - run: npm pack && mv agent-memory-sdk-*.tgz agent-memory-sdk.tgz
-      # The checkout has only the commit, not the message of the tag.
       - run: |
-          git fetch --force origin "refs/tags/$GITHUB_REF_NAME:refs/tags/$GITHUB_REF_NAME"
-          git tag -l --format='%(contents:body)' "$GITHUB_REF_NAME" > notes.md
+          awk -v v="## ${GITHUB_REF_NAME#v}" '$0 == v { on = 1; next } /^## / { on = 0 } on' CHANGELOG.md > notes.md
+          grep -q . notes.md
           gh release create "$GITHUB_REF_NAME" agent-memory-sdk.tgz --title "$GITHUB_REF_NAME" --notes-file notes.md
         env: { GH_TOKEN: '${{ github.token }}' }

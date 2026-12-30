@@ -6,7 +6,9 @@ import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { beforeAll, expect, test } from 'vitest';
+import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { signIn } from '../src/client/index.js';
+import { VERSION } from '../src/version.js';
 import { TEMPLATE } from './template.js';
 
 const root = new URL('..', import.meta.url).pathname;
@@ -30,7 +32,7 @@ function computer(empty = false) {
   const env = { PATH: process.env.PATH!, HOME: home, AGENT_MEMORY_HOME: join(home, 'm') };
   if (!empty) {
     mkdirSync(join(home, 'm/data'), { recursive: true, mode: 0o700 });
-    execFileSync('tar', ['-xf', TEMPLATE, '-C', join(home, 'm/data')]);
+    execFileSync('tar', ['-xf', TEMPLATE, '-C', join(home, 'm/data')], { stdio: 'ignore' });
   }
   const run = (args: string[], input = '', extra: Record<string, string> = {}): Promise<{ code: number; text: string }> => new Promise((resolve) => {
     const child = execFile(process.execPath, [cli, ...args], { env: { ...env, ...extra }, timeout: 90_000 }, (e, stdout, stderr) => resolve({ code: e ? Number(e.code ?? 1) : 0, text: stdout + stderr }));
@@ -229,4 +231,98 @@ it('refuses a key that could not deliver a single turn, or that another agent ha
 it('ends with a reason when others could reach it and nobody said who may', async ({ here: { run } }) => {
   expect(await run(['serve'], '', { PORT: await freePort(), HOST: '0.0.0.0' })).toMatchObject({ code: 1, text: expect.stringContaining('Say who may use this server') });
   expect(await run(['serve'], '', { PORT: await freePort(), AGENT_MEMORY_ORIGIN: 'http://memory.example.com' })).toMatchObject({ code: 1, text: expect.stringContaining('https') });
+});
+
+it('says what it can do, and which version it is', async ({ here: { run } }) => {
+  const { code, text } = await run(['help']);
+  expect(code).toBe(0);
+  for (const command of ['start', 'stop', 'status', 'dashboard', 'connect', 'disconnect', 'platforms', 'recall', 'remember', 'import', 'export', 'distill', 'login', 'serve']) expect(text, command).toMatch(new RegExp(`^  ${command}\\b`, 'm'));
+  expect((await run([])).text).toBe(text);
+  expect((await run(['start', '--help'])).text).toBe(text);
+  expect((await run(['--version'])).text.trim()).toBe(VERSION);
+  expect(await run(['remembr'])).toMatchObject({ code: 1, text: expect.stringContaining('Unknown command "remembr"') });
+});
+
+it('lists the platforms and how each is connected', async ({ here: { run } }) => {
+  const { text } = await run(['platforms']);
+  expect(text).toMatch(/^claude-code +Claude Code +automatic$/m);
+  expect(text).toMatch(/^chatgpt .*through MCP/m);
+});
+
+it('opens the dashboard without its key in the address', async ({ here: { home, env, run, ownerKey } }) => {
+  expect(await run(['dashboard'])).toMatchObject({ code: 1, text: expect.stringContaining('agent-memory start') });
+  const port = await freePort();
+  await run(['start', '--port', port]);
+  // Stands in for the program that opens a browser.
+  mkdirSync(join(home, 'bin'));
+  for (const name of ['open', 'xdg-open']) writeFileSync(join(home, 'bin', name), `#!/bin/sh\necho "$@" > "${home}/opened"\n`, { mode: 0o755 });
+  const { text } = await run(['dashboard'], '', { PATH: `${home}/bin:${env.PATH}` });
+  expect(text).toContain(ownerKey());
+  await expect.poll(() => existsSync(join(home, 'opened')) && readFileSync(join(home, 'opened'), 'utf8').trim(), { timeout: 20_000 }).toBe(`http://127.0.0.1:${port}`);
+});
+
+it('takes a memory from one computer to another, once', async ({ here, there }) => {
+  await here.run(['start', '--port', await freePort()]);
+  await here.run(['remember', 'Waters the ferns on Mondays']);
+  const file = join(here.home, 'memory.jsonl');
+  expect(await here.run(['export', file])).toMatchObject({ code: 0, text: `Written to ${file}.\n` });
+  expect(statSync(file).mode & 0o777).toBe(0o600);
+  // All but the first line, which says when it was made.
+  const facts = (text: string) => text.split('\n').slice(1);
+  expect(facts((await here.run(['export'])).text)).toEqual(facts(readFileSync(file, 'utf8')));
+  expect((await here.run(['export', '--markdown'])).text).toContain('- Waters the ferns on Mondays');
+
+  await there.run(['start', '--port', await freePort()]);
+  expect((await there.run(['import', file, '--dry-run'])).text).toContain('0 turns, 1 facts');
+  expect((await there.run(['recall', 'ferns'])).text).toContain('Nothing found');
+  expect((await there.run(['import', file])).text).toContain('Stored 0 new turns and 1 facts');
+  await there.run(['import', file]);
+  expect((await there.run(['export'])).text.match(/ferns/g)).toHaveLength(1);
+  expect(await there.run(['import', join(here.home, 'nothing')])).toMatchObject({ code: 1 });
+});
+
+it('disconnects an agent and leaves its files as they were', async ({ here: { home, run, config } }) => {
+  await run(['start', '--port', await freePort()]);
+  mkdirSync(join(home, '.cursor'));
+  const mine = `${JSON.stringify({ mcpServers: { linear: { url: 'https://mcp.example.com' } } }, null, 2)}\n`;
+  writeFileSync(join(home, '.cursor/mcp.json'), mine);
+  expect((await run(['connect', 'cursor', '--dry-run'])).text).toContain('would change');
+  expect(readFileSync(join(home, '.cursor/mcp.json'), 'utf8')).toBe(mine);
+  await run(['connect', 'cursor']);
+  expect(readFileSync(join(home, '.cursor/mcp.json'), 'utf8')).toContain('/mcp"');
+  expect(await run(['disconnect', 'cursor'])).toMatchObject({ code: 0, text: expect.stringContaining('Cursor') });
+  expect(readFileSync(join(home, '.cursor/mcp.json'), 'utf8')).toBe(mine);
+  expect(existsSync(join(home, '.cursor/hooks.json'))).toBe(false);
+  expect(config().connections).toEqual({});
+});
+
+it('with Agent Access, sends agents there to sign in and tells it everything before it stops', async ({ here: { env } }) => {
+  const told: { action: string; outcome: string }[] = [];
+  let busy = true;
+  const organizations = [{ id: 'org_1', name: 'Studio', role: 'member' }];
+  const agent = { person: { id: 'usr_1', name: 'Ada', email: 'ada@example.com' }, organizations, principals: ['person:usr_1', 'organization:org_1', 'member:org_1:usr_1'], agent: { id: 'agt_1', name: 'ChatGPT' }, organization: 'org_1', scopes: ['read', 'write'] };
+  const access = createHttpServer((req, res) => {
+    let body = '';
+    req.on('data', (d) => { body += d; }).on('end', () => {
+      if (req.url === '/v1/record' && busy) { busy = false; return void res.writeHead(503).end('{}'); }
+      if (req.url === '/v1/record') told.push(...JSON.parse(body).actions);
+      res.setHeader('content-type', 'application/json').end(JSON.stringify(req.url === '/v1/agent' ? agent : req.url === '/v1/rules' ? { shareOutside: true, sharePublicly: false } : {}));
+    });
+  });
+  await new Promise<void>((done) => { access.listen(0, '127.0.0.1', done); });
+  const url = `http://127.0.0.1:${(access.address() as { port: number }).port}`;
+  const port = await freePort();
+  const server = spawn(process.execPath, [cli, 'serve'], { env: { ...env, PORT: port, AGENT_ACCESS_URL: url, AGENT_ACCESS_ID: 'memory', AGENT_ACCESS_SECRET: 'x'.repeat(40) } });
+  try {
+    const mcp = new Client({ name: 'test', version: '1' });
+    await expect.poll(() => fetch(`http://127.0.0.1:${port}/healthz`).then((r) => r.ok, () => false), { timeout: 60_000 }).toBe(true);
+    const where = await (await fetch(`http://127.0.0.1:${port}/.well-known/oauth-protected-resource/mcp`)).json();
+    expect(where).toMatchObject({ resource: `http://127.0.0.1:${port}/mcp`, authorization_servers: [url] });
+    await mcp.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${port}/mcp`), { requestInit: { headers: { authorization: 'Bearer token' } } }));
+    await mcp.callTool({ name: 'recall', arguments: {} });
+    const ended = new Promise((done) => { server.once('exit', done); });
+    server.kill('SIGTERM');
+    expect(await ended).toBe(0);
+    expect(told).toMatchObject([{ action: 'recall', outcome: 'ok' }]);
+  } finally { server.kill('SIGKILL'); access.close(); }
 });

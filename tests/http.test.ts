@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { MemoryClient, MemoryHttpError } from '../src/client/index.js';
+import { VERSION } from '../src/version.js';
 import { fact, openApp, openTest, origin, scripted, type App } from './helpers.js';
 
 let t: Awaited<ReturnType<typeof openTest>>;
@@ -128,4 +129,12 @@ describe('the dashboard', () => {
     expect(page.headers.get('content-security-policy')).toContain("frame-ancestors 'none'");
     for (const path of ['/../package.json', '/%2e%2e/package.json', '/dev/mock-server.mjs', '/nope']) expect((await app.send(path)).status, path).toBe(404);
   });
+});
+
+it('says that it is well only while the database answers', async () => {
+  const { service: { db: { admin } } } = t;
+  expect(await (await app.send('/healthz')).json()).toEqual({ ok: true, version: VERSION });
+  const { query } = admin;
+  admin.query = () => Promise.reject(new Error('gone'));
+  try { expect((await app.send('/healthz')).status).toBe(500); } finally { admin.query = query; app.logs.length = 0; }
 });

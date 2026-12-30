@@ -127,3 +127,24 @@ it('an agent that may only write is offered nothing to read', async () => {
   expect((await mcp.callTool({ name: 'recall', arguments: {} }).catch((e: Error) => ({ isError: true, content: [{ text: e.message }] }))).isError).toBe(true);
   await mcp.close();
 });
+
+it('no tool reaches a memory that the agent was not allowed in', async () => {
+  const p = await inOrganization();
+  const { id } = await p.owner.remember({ text: 'Collects zebedee figurines' });
+  const eve = await t.person('Eve', p.organization);
+  const agents = [
+    // Of a colleague, and of the same person in what is only hers.
+    await (await eve.at(p.organization)).connect('chatgpt', { channel: 'mcp' }), await (await t.person('Eve')).connect('chatgpt', { channel: 'mcp' }),
+    // Of the same person, for other work.
+    await p.connect('cursor', { channel: 'mcp', writeSpace: 'work' }),
+  ];
+  for (const { token } of agents) {
+    const mcp = await connectMcp(app, token);
+    for (const [name, args] of [['recall', {}], ['recall', { query: 'zebedee' }], ['recall', { id }], ['forget', { id }], ['remember', { text: 'Something else', replaces: [id] }]] as const) {
+      expect(said(await mcp.callTool({ name, arguments: args })), name).not.toContain('figurines');
+    }
+    await mcp.close();
+  }
+  expect(await p.owner.open(id)).toMatchObject({ fact: { status: 'active', text: 'Collects zebedee figurines' } });
+  await p.mcp.close();
+});

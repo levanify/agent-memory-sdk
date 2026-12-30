@@ -19,9 +19,13 @@ const files = execFileSync("git", ["ls-files", "-z"], { cwd: root, encoding: "ut
 const settings = existsSync(at("standard.json")) ? JSON.parse(read("standard.json")) : {};
 const problems = [];
 const today = new Date().toISOString().slice(0, 10);
+const DAY = 86_400_000;
+const latest = new Date(Date.now() + 92 * DAY).toISOString().slice(0, 10);
 for (const { rule, path, reason, until } of settings.exceptions ?? [])
   if (!rule || !reason || !/^\d{4}-\d\d-\d\d$/.test(until ?? ""))
     problems.push(["exceptions", path, "Give each exception in standard.json a rule, a reason and an `until` date."]);
+  else if (until > latest)
+    problems.push(["exceptions", path, `The exception for ${rule} ends more than 90 days from now. Choose an earlier date, or fix the cause.`]);
   else if (until < today)
     problems.push(["exceptions", path, `The exception for ${rule} ended on ${until}. Fix the cause and remove it.`]);
 const report = (rule, path, fix) => {
@@ -30,6 +34,29 @@ const report = (rule, path, fix) => {
   );
   if (!excused) problems.push([rule, path, fix]);
 };
+
+// What loosens a rule is compared with `main`, because an agent that is stuck would change it here. It may only get stricter.
+const git = (...args) => {
+  try {
+    return execFileSync("git", args, { cwd: root, encoding: "utf8", maxBuffer: 1e8, stdio: ["ignore", "pipe", "ignore"] });
+  } catch {
+    return undefined;
+  }
+};
+if (process.env.CI && git("rev-parse", "origin/main") === undefined) git("fetch", "--quiet", "--depth=1", "origin", "main:refs/remotes/origin/main");
+const onMain = (path) => git("show", `origin/main:${path}`);
+if (onMain("scripts/standard.mjs") !== undefined) {
+  const before = JSON.parse(onMain("standard.json") ?? "{}");
+  for (const [path, limit] of Object.entries(settings.maxLines ?? {}))
+    if (limit > (before.maxLines?.[path] ?? 0) && limit > (onMain(path)?.split("\n").length ?? 1) - 1)
+      report("settings", path, `Its limit in standard.json rose to ${limit}. Split the file by what changes together.`);
+  for (const start of settings.skip ?? []) if (!before.skip?.includes(start)) report("settings", start, "Do not skip more files in standard.json. Meet the rule instead.");
+  if (settings.catalogue !== undefined && before.catalogue === undefined) report("settings", "standard.json", "Do not switch the catalogue off. List what is new in catalogue.json.");
+  for (const { rule, path, until } of settings.exceptions ?? []) {
+    const old = before.exceptions?.find((e) => e.rule === rule && e.path === path);
+    if (old && until > old.until) problems.push(["exceptions", path, `The exception for ${rule} was to end on ${old.until}. Fix the cause instead of extending it.`]);
+  }
+}
 
 const skipped = [/(^|\/)(vendor|dist|node_modules|reference|fixtures|generated)\//, /\.(generated|data)\.[cm]?[jt]sx?$/, /(^|\/)generated\.[jt]s$/];
 const ours = files.filter(
@@ -106,8 +133,27 @@ for (const [path, text] of workflows.filter(([, text]) => /^\s*(- )?["']?pull_re
     if (minutes > MINUTES) report("ci", path, `Give the job \`${job.trim().split(":")[0]}\` \`timeout-minutes: ${MINUTES}\` or less. Split it into jobs that run side by side, or move slow suites to a nightly workflow.`);
   }
 }
-// `main` is protected by this one name in every repository.
-if (workflows.length && !workflows.some(([, text]) => /^ {2}check:/m.test(text))) report("ci", ".github/workflows", "Call the job that runs the check command `check`. Branch protection asks for that name.");
+// `main` is protected by this one name in every repository. GitHub takes a job that was left out as passed.
+const gate = workflows.map(([, text]) => /^ {2}check:\s*\n((?: {3,}.*\n|\s*\n)*)/m.exec(`${text}\n`)?.[1]).find(Boolean);
+if (workflows.length && !gate) report("ci", ".github/workflows", "Call the job that runs the check command `check`. Branch protection asks for that name.");
+else if (gate) {
+  if (!/^ {4}needs:/m.test(gate) && !/\b(pnpm|npm|bun)( run)? check\b/.test(gate.replace(/#.*/g, ""))) report("ci", ".github/workflows", "Let the job `check` run the check command, or the jobs in its `needs` that share the work.");
+  const when = /^ {4}if:\s*(.+)$/m.exec(gate)?.[1];
+  if (when && !/^(\$\{\{\s*)?(always\(\)|!cancelled\(\))(\s*\}\})?$/.test(when.replace(/^["']|["']$/g, "").trim())) report("ci", ".github/workflows", "Remove `if` from the job `check`. A job that is left out counts as passed.");
+}
+
+// 4. The rules themselves are the same everywhere. The workflow `guard` runs the copy on `main` against a pull request.
+const COPIES = ["scripts/standard.mjs", ".github/workflows/guard.yml"];
+for (const path of COPIES) if (!files.includes(path)) report("copies", path, "Copy it unchanged from agent-kit: `pnpm fleet --write` there.");
+const judge = resolve(import.meta.dirname, "..");
+if (judge !== root && !files.includes("standard/standard.mjs"))
+  for (const path of COPIES.filter((each) => files.includes(each))) {
+    const same = (text) => text === read(path);
+    if (same(readFileSync(join(judge, path), "utf8"))) continue;
+    // A newer copy is fine when it is the one that agent-kit has now.
+    const original = await fetch(`https://raw.githubusercontent.com/levanify/agent-kit/main/${path}`, { signal: AbortSignal.timeout(20_000) }).catch(() => undefined);
+    if (!original?.ok || !same(await original.text())) report("copies", path, "Put the original from agent-kit back. A repository cannot change the rules that judge it.");
+  }
 for (const path of code)
   if (/\bprocess\.env\.(CHROME|CHROME_PATH|CHROMIUM_PATH|CHROMIUM_CHANNEL)\b/.test(read(path))) report("browser", path, "Take the browser for tests from CHROMIUM, as every repository does.");
 
@@ -130,14 +176,42 @@ for (const path of ours.filter((path) => /(^|\/)tsconfig[^/]*\.json$/.test(path)
   if (missing.length) report("types", path, `Turn on ${missing.join(", ")}.`);
 }
 
-// 4. The linter knows about promises, cycles, `any` and unhandled cases.
-const lint = files.filter((path) => /^(biome\.jsonc?|\.oxlintrc\.json|packages\/checks\/lint\/.*)$/.test(path)).map(read).join("\n");
-if (!lint) report("lint", "biome.json", "Add a linter to `check`. Copy standard/biome.json from agent-kit.");
-else
-  for (const [pattern, name] of [[/no-?floating-?promises/i, "floating promises"], [/no-?misused-?promises/i, "misused promises"], [/no-?(import-?cycles?|cycle)/i, "import cycles"], [/no-?explicit-?any/i, "explicit any"]])
-    if (!pattern.test(lint)) report("lint", "lint settings", `Turn on the rule against ${name} as an error.`);
+// 5. The linter knows about promises, cycles, `any` and unhandled cases.
+const lintFile = ["biome.json", "biome.jsonc", ".oxlintrc.json"].find((path) => files.includes(path));
+const level = (value) => (Array.isArray(value) ? level(value[0]) : typeof value === "object" && value ? value.level : value);
+const isError = (value) => ["error", "deny", 2].includes(level(value));
+/** Every rule under `rules`, by its name without a group or plugin, in one spelling. */
+const rulesOf = (rules, found = new Map()) => {
+  for (const [name, value] of Object.entries(rules ?? {}))
+    if (typeof value === "object" && value && !Array.isArray(value) && !("level" in value)) rulesOf(value, found);
+    else found.set(name.split("/").at(-1).replaceAll("-", "").toLowerCase(), value);
+  return found;
+};
+if (!lintFile) report("lint", "biome.json", "Add a linter to `check`. Copy standard/lint.json from agent-kit.");
+else {
+  const config = jsonc(read(lintFile));
+  const main = rulesOf(config.linter?.rules ?? config.rules);
+  // A repository can have rules of its own that do the same.
+  const own = files.filter((path) => path.startsWith("packages/checks/lint/")).map(read).join("\n");
+  for (const [names, title, alsoInTests] of [
+    [["nofloatingpromises"], "floating promises", true],
+    [["nomisusedpromises"], "misused promises", false],
+    [["noimportcycles", "nocycle"], "import cycles", true],
+    [["noexplicitany"], "explicit any", false],
+  ]) {
+    if (!names.some((name) => isError(main.get(name))) && !(own && !names.some((name) => main.has(name)) && /any/.test(title) && /explicit any|no-?explicit-?any/i.test(own)))
+      report("lint", lintFile, `Turn on the rule against ${title} as an error.`);
+    for (const { files: some, includes, rules, linter } of config.overrides ?? []) {
+      const changed = rulesOf(linter?.rules ?? rules);
+      const patterns = [some ?? includes ?? []].flat();
+      const onlyTests = patterns.length > 0 && patterns.every((pattern) => /test|spec|evals|e2e/.test(pattern));
+      if (names.some((name) => changed.has(name) && !isError(changed.get(name))) && (alsoInTests || !onlyTests))
+        report("lint", lintFile, `Do not switch off the rule against ${title} for ${patterns.join(", ")}.${alsoInTests ? " A test with a lost promise proves nothing." : ""}`);
+    }
+  }
+}
 
-// 5. Nothing is silenced without a reason, and no test is switched off.
+// 6. Nothing is silenced without a reason, and no test is switched off.
 for (const path of code) {
   const text = read(path);
   text.split("\n").forEach((line, index) => {
@@ -162,6 +236,13 @@ if (settings.catalogue === undefined || typeof settings.catalogue !== "string") 
   if (!catalogue) report("catalogue", "catalogue.json", "List every tool, endpoint, function, command and panel that others use, each with its tests. See `The catalogue` in the standard.");
   else {
     const texts = new Map();
+    /** Where the title stands as a text of the code, and not in a comment. */
+    const titleIn = (text, title) => {
+      if (!title) return -1;
+      for (let at = text.indexOf(title); at !== -1; at = text.indexOf(title, at + 1))
+        if (/["'`]/.test(text[at - 1] ?? "") && !/^\s*(\/\/|\*|\/\*)/.test(text.slice(text.lastIndexOf("\n", at) + 1, at))) return at;
+      return -1;
+    };
     const textOf = (path) => texts.get(path) ?? texts.set(path, files.includes(path) ? read(path) : "").get(path);
     for (const [kind, entries] of Object.entries(catalogue)) {
       if (!KINDS.includes(kind)) report("catalogue", kind, `Use ${KINDS.join(", ")}.`);
@@ -169,7 +250,13 @@ if (settings.catalogue === undefined || typeof settings.catalogue !== "string") 
         if (!Array.isArray(tests) || !tests.length) report("catalogue", `${kind}: ${name}`, 'Name at least one test: "tests/file.test.ts: its title".');
         else for (const test of tests) {
           const [, path, title] = /^([^:]+): (.+)$/.exec(test) ?? [];
-          if (!path || !isTest(path) || !textOf(path).includes(title)) report("catalogue", `${kind}: ${name}`, `There is no test "${test}".`);
+          if (!path || !isTest(path)) {
+            report("catalogue", `${kind}: ${name}`, `"${test}" does not name a test file.`);
+            continue;
+          }
+          const at = titleIn(textOf(path), title);
+          if (at === -1) report("catalogue", `${kind}: ${name}`, `There is no test "${test}".`);
+          else if (/^[^\n]*=>\s*\{\s*return;/.test(textOf(path).slice(at))) report("catalogue", `${kind}: ${name}`, `The test "${test}" returns before it checks anything.`);
         }
       }
     }
