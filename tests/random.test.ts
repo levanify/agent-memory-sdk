@@ -153,7 +153,12 @@ it('what was erased, forgotten or replaced is never seen again, and nothing else
           if (x === itself) return false;
           // The muted one says it still, where nobody sees it now.
           if (muted && last.get(x) === 1) { kept.delete(x); hidden.delete(x); return false; }
-          if (!now.some((f) => f.text === x)) return true;
+          if (!now.some((f) => f.text === x)) {
+            if (all.every((r) => r.text !== x || line.has(r.id))) return true;
+            // Said another time too, and closed by another one then.
+            kept.delete(x);
+            return false;
+          }
           if (muted) hidden.delete(x); else if (last.get(x) === 1) kept.delete(x);
           return false;
         });
