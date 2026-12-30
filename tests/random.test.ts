@@ -94,7 +94,18 @@ const story = fc.array(fc.oneof(
   { weight: 4, arbitrary: fc.record({ do: fc.constant('talk' as const), by: fc.nat(1), n: fc.nat(5) }) },
   { weight: 4, arbitrary: fc.record({ do: fc.constantFrom('forget' as const, 'erase' as const, 'erase turn' as const, 'erase session' as const), which: fc.nat(9) }) },
   { weight: 6, arbitrary: fc.record({ do: fc.constantFrom('mute' as const, 'read' as const, 'import' as const, 'export' as const, 'put back' as const) }) },
-), { minLength: 4, maxLength: 22 });
+), { minLength: 4, maxLength: 22, size: 'max' });
+
+type Story = typeof story extends fc.Arbitrary<infer T> ? T : never;
+/** Each of these went wrong once. */
+const WENT_WRONG: [Story][] = [
+  [[{ do: 'import' }, { do: 'forget', which: 0 }, { do: 'import' }]],
+  [[{ do: 'talk', by: 0, n: 0 }, { do: 'erase session', which: 0 }, { do: 'talk', by: 0, n: 2 }]],
+  [[{ do: 'talk', by: 0, n: 0 }, { do: 'talk', by: 0, n: 3 }, { do: 'read' }, { do: 'erase turn', which: 0 }]],
+  [[{ do: 'say', by: 0, n: 0 }, { do: 'replace', by: 1, n: 1, which: 0 }, { do: 'mute' }]],
+  [[{ do: 'say', by: 1, n: 0 }, { do: 'say', by: 0, n: 0 }, { do: 'mute' }]],
+  [[{ do: 'say', by: 0, n: 2 }, { do: 'replace', by: 1, n: 0, which: 0 }, { do: 'mute' }, { do: 'say', by: 0, n: 0 }, { do: 'replace', by: 0, n: 1, which: 0 }, { do: 'mute' }]],
+];
 
 /** A model that finds in a turn what it is about, together with every other turn about the same. */
 const reader: Distiller = {
@@ -207,7 +218,7 @@ it('what was erased, forgotten or replaced is never seen again, and nothing else
       const all = await records(await owner());
       if (all.length) await elsewhere.owner.restore(all);
       expect((await active(elsewhere.owner)).map((f) => f.text).sort()).toEqual((await listed()).map((f) => f.text));
-    }), times(25));
+    }), { ...times(15), examples: WENT_WRONG });
   } finally { await own.close(); }
 });
 
