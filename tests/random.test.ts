@@ -115,7 +115,6 @@ it('any text is safe to keep: without secrets and control characters, whole, and
     expect(kept).not.toContain(secret);
     expect(kept.length).toBeLessThanOrEqual(max);
     expect(kept.isWellFormed()).toBe(true);
-    // oxlint-disable-next-line eslint/no-control-regex
     expect(kept).not.toMatch(/[\u0000-\u0008\u000B-\u001F\u007F]/);
   }), times(300));
 });

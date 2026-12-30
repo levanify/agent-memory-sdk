@@ -9,7 +9,7 @@ src/server/       HTTP and MCP, and who is calling. No rules about memory.
 src/adapters/     what is installed into each agent, and the hook it runs
 src/client/       library for your own agent
 src/importers/    readers for old histories
-web/              the dashboard: plain files, no build step
+web/              the dashboard, and the panel for chat apps: plain files, no build step
 ```
 
 Imports go one way, and `pnpm run lint` refuses the others. `types.ts` imports nothing of ours. `core/` does not know HTTP. `server/` uses `core/`. `client/` depends on nothing but types, because hooks load it before every prompt. `adapters/` and `importers/` use the client or plain data, never the engine.
@@ -26,6 +26,7 @@ distill.ts     turns into facts, in the background
 service.ts     wires the above together
 whose.ts       whose memory it is, and the one rule for who gets to it; connections.ts keeps what an agent may see there
 schema.ts      migrations; db.ts runs them, on a server or embedded
+problem.ts     what went wrong, for the person and for the log
 ```
 
 Input is checked once, against a schema in `types.ts` that the server, the client library and the engine share.

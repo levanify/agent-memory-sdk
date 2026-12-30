@@ -12,6 +12,7 @@ Report problems privately through GitHub's "Report a vulnerability" on this repo
 - Agents and outside content cannot replace what the user said or confirmed.
 - One person's burst of requests waits in its own queue and cannot take every database connection.
 - This server keeps no passwords, sessions or keys of its own. A server you have to yourself keeps one owner key, in a file only you can read.
+- Nothing of a memory gets into the log of the server, or into what Agent Access is told about the calls of agents.
 - Known formats of keys and passwords are removed before a turn is stored.
 - Erased turns and the facts drawn from them do not come back through retries or imports.
 

@@ -58,3 +58,7 @@ On a server with an owner key, `signIn({ url, ownerKey })` from the client libra
 offered `recall` alone. It accepts the same keys, and the tokens of apps that sign in. A client without one gets a 401 that
 points to `/.well-known/oauth-protected-resource/mcp`, and from there to Agent Access, where it registers itself and the
 person allows it.
+
+`recall` names the page of the Memory panel in `_meta.ui.resourceUri`, for apps that show MCP Apps. The result of every tool says in
+`structuredContent` that it is `personal`, with ids and no words of the memory, and in `_meta.kit.writable` whether this connection may
+change something. When Agent Access is used, it is told of each call in an organization: the tool, how it ended and how long it took.
