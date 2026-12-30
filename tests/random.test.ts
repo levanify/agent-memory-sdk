@@ -105,6 +105,8 @@ const WENT_WRONG: [Story][] = [
   [[{ do: 'say', by: 0, n: 0 }, { do: 'replace', by: 1, n: 1, which: 0 }, { do: 'mute' }]],
   [[{ do: 'say', by: 1, n: 0 }, { do: 'say', by: 0, n: 0 }, { do: 'mute' }]],
   [[{ do: 'say', by: 0, n: 2 }, { do: 'replace', by: 1, n: 0, which: 0 }, { do: 'mute' }, { do: 'say', by: 0, n: 0 }, { do: 'replace', by: 0, n: 1, which: 0 }, { do: 'mute' }]],
+  [[{ do: 'talk', by: 0, n: 3 }, { do: 'read' }, { do: 'talk', by: 0, n: 0 }, { do: 'replace', by: 0, n: 0, which: 0 }, { do: 'erase session', which: 0 }]],
+  [[{ do: 'talk', by: 0, n: 3 }, { do: 'read' }, { do: 'talk', by: 0, n: 0 }, { do: 'forget', which: 0 }, { do: 'erase turn', which: 0 }]],
 ];
 
 /** A model that finds in a turn what it is about, together with every other turn about the same. */
@@ -137,6 +139,13 @@ it('what was erased, forgotten or replaced is never seen again, and nothing else
       const leave = (text: string) => { gone.add(text); kept.delete(text); hidden.delete(text); };
       const last = new Map<string, number>();
       const said = (text: string, by: number) => { last.set(text, by); gone.delete(text); erased.delete(text); hidden.delete(text); if (by === 0) kept.add(text); };
+      /** What a fact had replaced and is not there beside it. What is there again stands on its own from now on. */
+      const history = (text: string, now: { text: string }[]) => [...older(text)].filter((x) => {
+        if (x === text) return false;
+        if (!now.some((f) => f.text === x)) return true;
+        if (muted) hidden.delete(x); else if (last.get(x) === 1) kept.delete(x);
+        return false;
+      });
       const owner = async () => (await p.at(null)).owner;
       const active = async (m: Memory) => (await m.facts({ status: 'active', limit: 500 })).facts;
       const listed = async () => (await active(await owner())).sort((a, b) => a.text.localeCompare(b.text));
@@ -168,13 +177,7 @@ it('what was erased, forgotten or replaced is never seen again, and nothing else
             if (s.by === 1) hidden.add(old.text);
             else {
               leave(old.text);
-              for (const x of older(old.text)) {
-                if (x === thing(s.n) || x === old.text) continue;
-                if (!now.some((f) => f.text === x)) leave(x);
-                // It was there beside the old one, so this does not reach it.
-                else if (muted) hidden.delete(x);
-                else if (last.get(x) === 1) kept.delete(x);
-              }
+              for (const x of history(old.text, now)) if (x !== thing(s.n)) leave(x);
             }
           }
         } else if (s.do === 'mute') {
@@ -193,6 +196,8 @@ it('what was erased, forgotten or replaced is never seen again, and nothing else
           if (s.do === 'forget') { await (await owner()).archive(f.id); leave(f.text); continue; }
           await (await owner()).eraseFact(f.id, false);
           leave(f.text); erased.add(f.text);
+          // What it had replaced goes too. The same words may stay where they were said another time.
+          for (const x of history(f.text, all)) { kept.delete(x); hidden.delete(x); }
         } else {
           const all = [...turns.keys()];
           const n = all[s.which % (all.length || 1)];
