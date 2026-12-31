@@ -12,6 +12,8 @@ import type { Directory } from './whose.js';
 export interface ServiceOptions {
   /** Where it is, or one that is open already. */
   database: string | Db;
+  /** Most connections to a Postgres server at once. 5 if not set. */
+  pool?: number | undefined;
   /** See core/models.ts for the forms. Unset: no distilling. */
   distiller?: Distiller | string | undefined;
   embedder?: Embedder | string | undefined;
@@ -42,7 +44,7 @@ export class Service {
   static async open(o: ServiceOptions): Promise<Service> {
     const distiller = typeof o.distiller === 'object' ? o.distiller : distillerFrom(o.distiller);
     const embedder = typeof o.embedder === 'object' ? o.embedder : embedderFrom(o.embedder) ?? builtIn;
-    const db = typeof o.database === 'string' ? await openDb(o.database) : o.database;
+    const db = typeof o.database === 'string' ? await openDb(o.database, { pool: o.pool }) : o.database;
     // Vectors from different models cannot be compared, so a change of model starts them over.
     for (const t of ['events', 'facts']) await db.admin.query(`update ${t} set embedding = null, embedding_model = null where embedding_model <> $1`, [embedder.name]);
     const service = new Service(db, distiller, embedder, o.reranker ?? null, {

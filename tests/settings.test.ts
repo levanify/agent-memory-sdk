@@ -24,9 +24,10 @@ describe('settings', () => {
   });
 
   it('are refused when they make no sense, and never guessed at', () => {
-    for (const env of [{ PORT: 'http' }, { AGENT_MEMORY_MONTHLY_TOKENS: '1.5' }, { AGENT_MEMORY_RERANK: 'yes' }, { AGENT_MEMORY_CREDITS: 'free' }] as Record<string, string>[]) {
+    for (const env of [{ PORT: 'http' }, { AGENT_MEMORY_MONTHLY_TOKENS: '1.5' }, { AGENT_MEMORY_DB_POOL: '0' }, { AGENT_MEMORY_DB_POOL: 'many' }, { AGENT_MEMORY_RERANK: 'yes' }, { AGENT_MEMORY_CREDITS: 'free' }] as Record<string, string>[]) {
       expect(() => read(env)).toThrow(new RegExp(Object.keys(env)[0]!));
     }
+    expect(read({ AGENT_MEMORY_DB_POOL: '8' }).pool).toBe(8);
     expect(read({ AGENT_MEMORY_MONTHLY_TOKENS: 'none' }).monthlyTokenLimit).toBeNull();
     expect(read({ AGENT_MEMORY_CREDITS: '0/2.5' }).price).toEqual({ input: 0, output: 2.5 });
     expect(read({ AGENT_MEMORY_RERANK: 'on' }).rerankFolder).toBe('/models');

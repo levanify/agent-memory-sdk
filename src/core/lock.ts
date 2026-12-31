@@ -1,6 +1,7 @@
 /** One process per embedded database: a second one on the same folder loses what either of them writes. */
 import { execFileSync } from 'node:child_process';
 import { readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
 
 interface Holder { pid: number; command: string | undefined }
 const held = new Set<string>();
@@ -26,7 +27,30 @@ export function holderOf(file: string): number | undefined {
   return h.command && now && h.command !== now ? undefined : h.pid;
 }
 
+/**
+ * SQLite locks the file with the operating system. So it ends with its process, however that ends, and holds between containers
+ * that share a volume. Process numbers do not: the server of each container has the same one. The file stays, because without it
+ * two processes could lock two files of one name.
+ */
+function exclusive(file: string): () => void {
+  const lock = new DatabaseSync(file);
+  try { lock.exec('begin exclusive'); } catch (e) {
+    lock.close();
+    if ((e as { errcode?: number }).errcode !== 5) throw e; // 5 is SQLITE_BUSY
+    throw new Error('This memory is already open in another process. Run "agent-memory stop" first.', { cause: e });
+  }
+  return () => lock.close();
+}
+
 export function lock(file: string): () => void {
+  const free = exclusive(`${file}.db`);
+  try {
+    const unmark = mark(file);
+    return () => { unmark(); free(); };
+  } catch (e) { free(); throw e; }
+}
+/** Says which process it is, for `agent-memory stop`. It was the only lock until 0.9.0, which can still be running. */
+function mark(file: string): () => void {
   const mine = JSON.stringify({ pid: process.pid, command: commandOf(process.pid) } satisfies Holder);
   for (let i = 0; ; i++) {
     try { writeFileSync(file, mine, { flag: 'wx', mode: 0o600 }); break; } catch (e) {

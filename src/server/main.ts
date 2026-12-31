@@ -11,6 +11,7 @@ import { WHO_DECIDES } from './who-decides.js';
 
 export interface ServerSettings {
   database: string;
+  pool?: number | undefined;
   port: number;
   host: string;
   origin: string;
@@ -40,7 +41,7 @@ export function settingsFromEnv(env: NodeJS.ProcessEnv, defaults: { database: st
   if (!whoDecides && !alone) throw new Error('Say who may use this server: set AGENT_ACCESS_URL, AGENT_ACCESS_ID and AGENT_ACCESS_SECRET for several people, or OWNER_KEY for yourself alone. See docs/self-hosting.md.');
   const limit = env.AGENT_MEMORY_MONTHLY_TOKENS;
   return {
-    database: env.AGENT_MEMORY_DATABASE_URL || defaults.database,
+    database: env.AGENT_MEMORY_DATABASE_URL || defaults.database, pool: number(env, 'AGENT_MEMORY_DB_POOL', 1),
     port, host, origin: origin.origin,
     llm: env.AGENT_MEMORY_LLM || undefined, embed: env.AGENT_MEMORY_EMBED || undefined,
     rerankFolder: onOrOff(env, 'AGENT_MEMORY_RERANK') ? env.AGENT_MEMORY_MODELS || defaults.models : undefined,
@@ -61,7 +62,7 @@ export async function runServer(s: ServerSettings, ready: () => void = () => {})
     const x = serve({ fetch: async (request, env) => (await app).fetch(request, env), port: s.port, hostname: s.host }, () => resolve(x));
     x.once('error', (e: NodeJS.ErrnoException) => reject(e.code === 'EADDRINUSE' ? new Error(`Port ${s.port} is in use. Is agent-memory already running?`) : e));
   });
-  const service = await Service.open({ database: s.database, distiller: s.llm, embedder: s.embed, reranker: s.rerankFolder ? crossEncoder(s.rerankFolder, log) : undefined, monthlyTokenLimit: s.monthlyTokenLimit, price: s.price, people: s.people })
+  const service = await Service.open({ database: s.database, pool: s.pool, distiller: s.llm, embedder: s.embed, reranker: s.rerankFolder ? crossEncoder(s.rerankFolder, log) : undefined, monthlyTokenLimit: s.monthlyTokenLimit, price: s.price, people: s.people })
     .then(async (x) => {
       open(await createApp({ service: x, origin: s.origin, webDir: fileURLToPath(new URL('../../web', import.meta.url)), people: s.people, log }));
       return x;
@@ -93,9 +94,9 @@ function onOrOff(env: NodeJS.ProcessEnv, name: string): boolean {
   if (value !== 'on' && value !== 'off') throw new Error(`${name} must be "on" or "off", not "${value}".`);
   return value === 'on';
 }
-function number(env: NodeJS.ProcessEnv, name: string): number | undefined {
+function number(env: NodeJS.ProcessEnv, name: string, least = 0): number | undefined {
   if (!env[name]) return undefined;
   const n = Number(env[name]);
-  if (!Number.isInteger(n) || n < 0) throw new Error(`${name} must be a whole number, not "${env[name]}".`);
+  if (!Number.isInteger(n) || n < least) throw new Error(`${name} must be a whole number${least ? ` from ${least}` : ''}, not "${env[name]}".`);
   return n;
 }

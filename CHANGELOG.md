@@ -3,6 +3,20 @@
 The newest version first. A release takes its notes from here. Earlier notes are in the
 [releases](https://github.com/levanify/agent-memory-sdk/releases).
 
+## 0.10.0
+
+- **A server opens at most 5 connections to Postgres, no longer 10.** Set `AGENT_MEMORY_DB_POOL` if it needs more. A value that
+  is not a whole number from 1 now stops the server with a message. Whoever runs `Service` in a program of their own passes
+  `pool` instead: that setting is read by the server only.
+- **The database login needs no special rights.** It has to own its database and have `CREATEROLE`. Where pgvector is left to
+  an admin, they run `create extension vector` once. A pooler such as PgBouncer in transaction mode works too. This is now
+  tested, and described in [self-hosting](docs/self-hosting.md#on-a-cloud).
+- **Fixed: two containers could open the same embedded database at once and destroy it**, for example during an update. The
+  second is refused now. This does not hold for a folder of a Mac or Windows computer that Docker Desktop gives to two
+  containers.
+
+The database stays as it is. There is nothing to do.
+
 ## 0.9.0
 
 - **Copy the database before you upgrade: 0.8.0 does not open it afterwards.** Do this while 0.8.0 is still installed. On
