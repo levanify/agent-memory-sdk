@@ -96,10 +96,12 @@ export class Service {
       update: as((userId: string, id: string, change: Given<ClientChange>) => connections.update(userId, id, change)), settleAll: as(() => connections.settleAll), erase: as(connections.erase),
     };
     const { promises } = database;
+    // As the rest, so that closing waits for these too.
+    const awaited = <T>(ask: () => Promise<T>) => made.run(Effect.promise(ask));
     this.db = {
-      admin: { query: <T extends object = Record<string, unknown>>(text: string, values?: readonly Value[]) => promises.query<T>(text, values) },
-      adminTx: (work) => promises.transaction(work),
-      asUser: <T>(userId: string, work: (sql: Sql) => Promise<T>) => promises.transaction(work, { as: { role: 'agent_memory_app', settings: { 'app.user_id': userId } } }),
+      admin: { query: <T extends object = Record<string, unknown>>(text: string, values?: readonly Value[]) => awaited(() => promises.query<T>(text, values)) },
+      adminTx: (work) => awaited(() => promises.transaction(work)),
+      asUser: <T>(userId: string, work: (sql: Sql) => Promise<T>) => awaited(() => promises.transaction(work, { as: { role: 'agent_memory_app', settings: { 'app.user_id': userId } } })),
       close: () => this.close(),
     };
   }

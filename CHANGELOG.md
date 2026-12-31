@@ -22,11 +22,14 @@ For programs that run memory inside themselves:
 
 - `agent-memory-sdk/effect` is new, for programs with Effect. `connections.forPerson` gives what `Memories.memory` asks for. `agent-memory-sdk/server` still gives promises.
 - **Call `close()` when you are done.** A script that only stops working goes on running now: the embedded database and the
-  background work keep it open. `close()` finishes what has begun. What is asked after that is refused at once, also while it waits.
+  background work keep it open. `close()` finishes what has begun, and stops what takes
+  longer than 8 seconds. What is asked after that is refused at once, also while it waits.
 - What goes wrong is no longer a `MemoryError`. `code` and `message` are the same, so look at `code`. Input that is wrong has the
-  code `invalid`, and is no longer a `ZodError`. A database that is away has the code `unavailable`, and no longer that of the network.
+  code `invalid`, and is no longer a `ZodError` with `issues`: its `message` names the fields. A database that is away has the
+  code `unavailable`, and no longer that of the network.
 - `service.db` gives numbers for `numeric` columns, and with a Postgres server for `bigint` too, no longer text. Its values have a
   type: `unknown[]` does not compile.
+- `Service.open` refuses at once when `people` is missing.
 - `createApp` gives `fetch`, `request` and `routes`, and is no longer a Hono app. `database` takes an address or a layer with the
   database, no longer an open one.
 - The pages are in `dist/web`, no longer in `web`. Give that as `webDir`.
