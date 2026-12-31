@@ -11,6 +11,9 @@ The newest version first. A release takes its notes from here. Earlier notes are
 - **The database login needs no special rights.** It has to own its database and have `CREATEROLE`. Where pgvector is left to
   an admin, they run `create extension vector` once. A pooler such as PgBouncer in transaction mode works too. This is now
   tested, and described in [self-hosting](docs/self-hosting.md#on-a-cloud).
+- **Fixed: two containers could open the same embedded database at once and destroy it**, for example during an update. The
+  second is refused now. This does not hold for a folder of a Mac or Windows computer that Docker Desktop gives to two
+  containers.
 
 The database stays as it is. There is nothing to do.
 

@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { PGlite } from '@electric-sql/pglite';
 import { vector } from '@electric-sql/pglite-pgvector';
 import pg from 'pg';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { Connections } from '../src/core/connections.js';
 import { openDb } from '../src/core/db.js';
 import { MIGRATIONS } from '../src/core/schema.js';
@@ -56,6 +56,19 @@ it('keeps what somebody had here before people came from Agent Access', async ()
     await db.close();
   } finally { rmSync(join(folder, '..'), { recursive: true, force: true }); }
 });
+
+it('refuses a folder that another container has open, where the server has the same process number', async () => {
+  const folder = join(mkdtempSync(join(tmpdir(), 'am-db-')), 'data');
+  const first = await openDb(folder);
+  try {
+    vi.resetModules();
+    const there = await import('../src/core/db.js');
+    try {
+      await expect(there.openDb(folder).then((db) => db.close())).rejects.toThrow(/already open in another process/);
+    } finally { await first.close(); }
+    await (await there.openDb(folder)).close();
+  } finally { rmSync(join(folder, '..'), { recursive: true, force: true }); }
+}, 90_000);
 
 it('refuses a database that a newer version has changed', async () => {
   const folder = join(mkdtempSync(join(tmpdir(), 'am-db-')), 'data');
