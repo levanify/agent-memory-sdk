@@ -54,7 +54,11 @@ const it = test.extend<Record<'here' | 'there' | 'empty', ReturnType<typeof comp
   there: async ({}, use) => { const c = computer(); await use(c); await c.end(); },
 }).concurrent;
 
-beforeAll(() => { execFileSync(process.execPath, [join(root, 'node_modules/typescript/bin/tsc'), '-p', join(root, 'tsconfig.build.json')]); }, 60_000);
+/** As `pnpm build` does it. */
+beforeAll(() => {
+  execFileSync(process.execPath, [join(root, 'node_modules/typescript/bin/tsc'), '-p', join(root, 'tsconfig.build.json')]);
+  execFileSync(process.execPath, [join(root, 'scripts/pages.mjs')], { stdio: 'pipe' });
+}, 60_000);
 
 it('never opens the same memory twice, and moves to another port when asked properly', async ({ empty: { env, run } }) => {
   const [a, b] = [await freePort(), await freePort()];

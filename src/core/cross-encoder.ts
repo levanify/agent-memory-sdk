@@ -29,7 +29,6 @@ export interface Task { id: number; question: string; passages: string[]; until:
 /** Null when it was not done by then. */
 export interface Answer { id: number; scores: number[] | null }
 
-
 const MODEL = 'cross-encoder/ettin-reranker-68m-v1';
 const COMMIT = 'd166fa88ddde3c42bc3ee92f7df476d941c8204a';
 const RUNTIME = 'onnxruntime-node';
