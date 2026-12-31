@@ -22,8 +22,8 @@ For programs that run memory inside themselves:
 
 - `agent-memory-sdk/effect` is new, for programs with Effect. `connections.forPerson` gives what `Memories.memory` asks for. `agent-memory-sdk/server` still gives promises.
 - **Call `close()` when you are done.** A script that only stops working goes on running now: the embedded database and the
-  background work keep it open. `close()` finishes what has begun, and stops what takes
-  longer than 8 seconds. What is asked after that is refused at once, also while it waits.
+  background work keep it open. `close()` finishes what has begun. A call that takes longer than 8 seconds is stopped then; a
+  round of the background work is waited for, as before. What is asked after `close()` is refused at once.
 - What goes wrong is no longer a `MemoryError`. `code` and `message` are the same, so look at `code`. Input that is wrong has the
   code `invalid`, and is no longer a `ZodError` with `issues`: its `message` names the fields. A database that is away has the
   code `unavailable`, and no longer that of the network.

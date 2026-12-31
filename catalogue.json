@@ -160,10 +160,15 @@
       "tests/access.test.ts: has one memory for its owner and their agents, who are told apart by what they are"
     ],
     "server: Service": [
-      "tests/server.test.ts: a program can have memory inside, which works in the background and is there after a restart"
+      "tests/server.test.ts: a program can have memory inside, which works in the background and is there after a restart",
+      "tests/server.test.ts: finishes what a program began before it closed, and then refuses with an error that says so",
+      "tests/server.test.ts: does not wait for ever for a model that never answers"
     ],
     "server: createApp": [
       "tests/server.test.ts: a program can have memory inside, which works in the background and is there after a restart"
+    ],
+    "effect: connections": [
+      "tests/server.test.ts: a program that is written with Effect can have it inside too"
     ],
     "effect: databaseAt": [
       "tests/server.test.ts: a program that is written with Effect can have it inside too"
@@ -178,7 +183,8 @@
       "tests/server.test.ts: a program that is written with Effect can have it inside too"
     ],
     "effect: modelsFrom": [
-      "tests/server.test.ts: a program that is written with Effect can have it inside too"
+      "tests/server.test.ts: a program that is written with Effect can have it inside too",
+      "tests/models.test.ts: uses the key as it is now, so a program can renew it while memory runs inside"
     ],
     "effect: readProviders": [
       "tests/server.test.ts: a program that is written with Effect can have it inside too"
