@@ -160,10 +160,37 @@
       "tests/access.test.ts: has one memory for its owner and their agents, who are told apart by what they are"
     ],
     "server: Service": [
-      "tests/server.test.ts: a program can have memory inside, which works in the background and is there after a restart"
+      "tests/server.test.ts: a program can have memory inside, which works in the background and is there after a restart",
+      "tests/server.test.ts: finishes what a program began before it closed, and then refuses with an error that says so",
+      "tests/server.test.ts: does not wait for ever for a model that never answers"
     ],
     "server: createApp": [
       "tests/server.test.ts: a program can have memory inside, which works in the background and is there after a restart"
+    ],
+    "effect: connections": [
+      "tests/server.test.ts: a program that is written with Effect can have it inside too"
+    ],
+    "effect: databaseAt": [
+      "tests/server.test.ts: a program that is written with Effect can have it inside too"
+    ],
+    "effect: logTo": [
+      "tests/server.test.ts: a program that is written with Effect can have it inside too"
+    ],
+    "effect: Memories": [
+      "tests/server.test.ts: a program that is written with Effect can have it inside too"
+    ],
+    "effect: memoryApp": [
+      "tests/server.test.ts: a program that is written with Effect can have it inside too"
+    ],
+    "effect: modelsFrom": [
+      "tests/server.test.ts: a program that is written with Effect can have it inside too",
+      "tests/models.test.ts: uses the key as it is now, so a program can renew it while memory runs inside"
+    ],
+    "effect: readProviders": [
+      "tests/server.test.ts: a program that is written with Effect can have it inside too"
+    ],
+    "effect: SCOPES": [
+      "tests/server.test.ts: a program that is written with Effect can have it inside too"
     ]
   },
   "commands": {
@@ -180,7 +207,9 @@
       "tests/cli.test.ts: takes \"off\" for an option as no such setting, and starts again afterwards"
     ],
     "dashboard": [
-      "tests/cli.test.ts: opens the dashboard without its key in the address"
+      "tests/cli.test.ts: opens the dashboard without its key in the address",
+      "tests/dashboard.test.ts: opens, corrects, forgets and brings back a memory, and the reader keeps their place",
+      "tests/dashboard.test.ts: shows nothing to somebody who is not signed in, and nothing of anybody else"
     ],
     "connect": [
       "tests/cli.test.ts: connects an agent here without a question, and one on another computer with its key",

@@ -20,7 +20,7 @@ jobs:
       - run: pnpm install --frozen-lockfile --ignore-scripts
       - run: test "v$(node -p 'require("./package.json").version')" = "$GITHUB_REF_NAME"
       - run: pnpm run check
-      - run: npm pack && mv agent-memory-sdk-*.tgz agent-memory-sdk.tgz
+      - run: scripts/pack.sh .
       - run: |
           awk -v v="## ${GITHUB_REF_NAME#v}" '$0 == v { on = 1; next } /^## / { on = 0 } on' CHANGELOG.md > notes.md
           grep -q . notes.md

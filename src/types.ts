@@ -7,7 +7,8 @@
  *          distilled from events. Always points back at the events it came from.
  * Everything an agent is shown (the brief, recall results) is computed from these on demand.
  */
-import { z } from 'zod';
+import { dropping, int, oneOf, telling, trimmed, withDefault } from '@agent-kit/product/effect/schema';
+import { Schema, SchemaTransformation } from 'effect';
 
 /**
  * How far a record can be trusted, decided by the server from the channel it came through and never
@@ -28,31 +29,54 @@ export const trustName = (n: number): TrustName =>
   (Object.keys(TRUST) as TrustName[]).find((k) => TRUST[k] === n) ?? 'external';
 
 /** Spaces keep lives apart (personal, work). A connection writes to one and reads only those granted. */
-export const SpaceName = z.string().trim().toLowerCase().regex(/^[a-z0-9][a-z0-9_-]{0,39}$/);
+export const SpaceName = Schema.String.pipe(Schema.decodeTo(Schema.String.check(Schema.isPattern(/^[a-z0-9][a-z0-9_-]{0,39}$/)),
+  SchemaTransformation.transform({ decode: (s: string) => s.trim().toLowerCase(), encode: (s: string) => s })));
 export const DEFAULT_SPACE = 'personal';
 
 /** Names end up in what agents read, one record per line, so none may hold a line break. */
 const line = (s: string) => s.replace(/[\s\p{Cc}]+/gu, ' ').trim();
-const Id = z.string().transform(line).pipe(z.string().min(1).max(200));
+const lineOf = (max: number) => Schema.String.pipe(Schema.decodeTo(Schema.String.check(
+  // The limits hold for what is left of the text. Something that is no text at all is not also told that it is too long.
+  Schema.makeFilter((s: string) => s !== '', { message: 'Too small: expected string to have >=1 characters' }),
+  Schema.makeFilter((s: string) => [...s].length <= max, { message: `Too big: expected string to have <=${max} characters` })),
+  SchemaTransformation.transform({ decode: line, encode: (s: string) => s })));
+const Id = lineOf(200);
 /** A project is a hint for ranking and tidiness inside a space, for example a repository name. */
 const Project = Id;
 
-export const EventInput = z.object({
+/** Queries and other programs send numbers and days as text. What JavaScript makes of them is what counts. */
+const numberFrom = (least: number, most?: number) => Schema.Unknown.pipe(Schema.decodeTo(
+  most === undefined ? int.check(Schema.isGreaterThanOrEqualTo(least)) : int.check(Schema.isGreaterThanOrEqualTo(least), Schema.isLessThanOrEqualTo(most)),
+  SchemaTransformation.transform({ decode: Number, encode: (n: number): unknown => n })));
+const noDay = 'Invalid input: expected date, received Date';
+const Day = Schema.instanceOf(Date).check(Schema.makeFilter((d: Date) => !Number.isNaN(d.getTime()), { message: noDay }));
+const asDay = (at: unknown) => new Date(at as string);
+const When = Schema.Unknown.pipe(Schema.decodeTo(Day, SchemaTransformation.transform({ decode: asDay, encode: (d: Date): unknown => d })), telling(() => noDay));
+/** Null stays null here. `When` makes 1970 of it, as JavaScript does. */
+const WhenOrNull = Schema.Unknown.pipe(Schema.decodeTo(Schema.NullOr(Day),
+  SchemaTransformation.transform({ decode: (at: unknown) => (at === null ? null : asDay(at)), encode: (d: Date | null): unknown => d })), telling(() => noDay));
+
+const optional = Schema.optional;
+/** What a caller writes down: an object that they may build step by step, without room for fields of other names. */
+type Plain<T> = T extends Date ? T : T extends readonly (infer Item)[] ? Plain<Item>[] : T extends object ? { -readonly [Key in keyof T as string extends Key ? never : Key]: Plain<T[Key]> } : T;
+/** The same for whoever only reads it, so that it may also be something that nobody may change. */
+export type Given<T> = T extends Date ? T : T extends readonly (infer Item)[] ? readonly Given<Item>[] : T extends object ? { readonly [Key in keyof T]: Given<T[Key]> } : T;
+export const EventInput = dropping({
   /** Which conversation this turn belongs to, as the platform names it. */
   session: Id,
   /** Unique within the session. The same (platform, session, turn) sent twice is stored once. */
   turn: Id,
-  user: z.string().default(''),
-  assistant: z.string().default(''),
+  user: Schema.String.pipe(withDefault('')),
+  assistant: Schema.String.pipe(withDefault('')),
   /** When the turn happened, which may be long before it arrives here. */
-  at: z.coerce.date().optional(),
-  project: Project.optional(),
+  at: optional(When),
+  project: optional(Project),
   /** The turn read content from outside the user's control, so nothing in it is taken on trust. */
-  external: z.boolean().default(false),
+  external: Schema.Boolean.pipe(withDefault(false)),
   /** Only honoured for imports; live connections always use their own platform. */
-  platform: Id.optional(),
-}).refine((e) => e.user.trim() !== '' || e.assistant.trim() !== '', 'a turn needs some text');
-export type EventInput = z.input<typeof EventInput>;
+  platform: optional(Id),
+}).check(Schema.makeFilter((e) => e.user.trim() !== '' || e.assistant.trim() !== '', { message: 'a turn needs some text' }));
+export type EventInput = Plain<Schema.Codec.Encoded<typeof EventInput>>;
 
 /**
  * preference  how the user wants agents to behave ("answer in British English")
@@ -60,8 +84,8 @@ export type EventInput = z.input<typeof EventInput>;
  * project     the state of ongoing work, decisions included ("Atlas ships on 3 March 2027")
  * note        anything else worth keeping
  */
-export const FactKind = z.enum(['preference', 'profile', 'project', 'note']);
-export type FactKind = z.infer<typeof FactKind>;
+export const FactKind = Schema.Literals(['preference', 'profile', 'project', 'note']);
+export type FactKind = Schema.Schema.Type<typeof FactKind>;
 
 /**
  * active      currently believed
@@ -69,51 +93,54 @@ export type FactKind = z.infer<typeof FactKind>;
  * disputed    contradicts a more trusted fact, so it waits for the user
  * archived    an agent was asked to forget it; hidden, and the user can restore or erase it
  */
-export const FactStatus = z.enum(['active', 'superseded', 'disputed', 'archived']);
-export type FactStatus = z.infer<typeof FactStatus>;
+export const FactStatus = Schema.Literals(['active', 'superseded', 'disputed', 'archived']);
+export type FactStatus = Schema.Schema.Type<typeof FactStatus>;
 
 export const MAX_FACT_CHARS = 500;
-export const FactInput = z.object({
-  text: z.string().transform(line).pipe(z.string().min(1).max(MAX_FACT_CHARS)),
-  kind: FactKind.default('note'),
-  project: Project.optional(),
+export const FactInput = dropping({
+  text: lineOf(MAX_FACT_CHARS),
+  kind: FactKind.pipe(withDefault('note' as const)),
+  project: optional(Project),
   /** Ids of facts this one makes out of date. */
-  replaces: z.array(Id).max(20).default([]),
+  replaces: Schema.Array(Id).check(Schema.isMaxLength(20)).pipe(withDefault([])),
   /** When it became true, if that is not now. */
-  since: z.coerce.date().optional(),
+  since: optional(When),
 });
-export type FactInput = z.input<typeof FactInput>;
+export type FactInput = Plain<Schema.Codec.Encoded<typeof FactInput>>;
 
 /** One line of our own export. Unlike other imports it is put back as it was, trust and history included. */
-const RecordId = z.string().regex(/^[ef]_[a-z0-9]{6,40}$/);
-const Trust = z.enum(['external', 'agent', 'user', 'confirmed']);
-export const SavedRecord = z.discriminatedUnion('type', [
-  z.object({
-    type: z.literal('event'), id: RecordId, space: SpaceName, project: Project.nullable(), platform: Id, session: Id, turn: Id, at: z.coerce.date(),
-    trust: Trust, user: z.string(), assistant: z.string(), distilled: z.boolean(), sealed: z.boolean(),
+const RecordId = Schema.String.check(Schema.isPattern(/^[ef]_[a-z0-9]{6,40}$/));
+const text = (max: number) => Schema.String.check(Schema.isMinCodePoints(1), Schema.isMaxCodePoints(max));
+const nullable = Schema.NullOr;
+const many = <S extends Schema.Top>(of: S, most: number) => Schema.Array(of).check(Schema.isMaxLength(most));
+const Trust = Schema.Literals(['external', 'agent', 'user', 'confirmed']);
+export const SavedRecord = oneOf('type', [
+  dropping({
+    type: Schema.Literal('event'), id: RecordId, space: SpaceName, project: nullable(Project), platform: Id, session: Id, turn: Id, at: When,
+    trust: Trust, user: Schema.String, assistant: Schema.String, distilled: Schema.Boolean, sealed: Schema.Boolean,
   }),
-  z.object({
-    type: z.literal('fact'), id: RecordId, text: z.string().transform(line).pipe(z.string().min(1).max(MAX_FACT_CHARS)), kind: FactKind, status: FactStatus, space: SpaceName,
-    project: Project.nullable(), trust: Trust, platform: Id, since: z.coerce.date(), until: z.coerce.date().nullable(), replacedBy: RecordId.nullable(), disputes: RecordId.nullable(),
-    createdAt: z.coerce.date(), sources: z.array(RecordId).max(10_000),
+  dropping({
+    type: Schema.Literal('fact'), id: RecordId, text: lineOf(MAX_FACT_CHARS), kind: FactKind, status: FactStatus, space: SpaceName,
+    project: nullable(Project), trust: Trust, platform: Id, since: When, until: WhenOrNull, replacedBy: nullable(RecordId), disputes: nullable(RecordId),
+    createdAt: When, sources: many(RecordId, 10_000),
     /** The same turns by where they come from, since a server that has them already may know them by other ids. Not in exports from before 0.3. */
-    turns: z.array(z.string().min(1).max(1000)).max(10_000).default([]), model: z.string().max(200).nullable(), reviewed: z.boolean(),
+    turns: many(text(1000), 10_000).pipe(withDefault([])), model: nullable(Schema.String.check(Schema.isMaxCodePoints(200))), reviewed: Schema.Boolean,
     /** When the user last said it again. Not in exports from before 0.4. */
-    saidAt: z.coerce.date().nullable().default(null),
+    saidAt: WhenOrNull.pipe(withDefault(null)),
   }),
-  z.object({ type: z.literal('erased'), key: z.string().min(1).max(1000), hash: z.string().max(100).nullable(), at: z.coerce.date().nullable() }),
+  dropping({ type: Schema.Literal('erased'), key: text(1000), hash: nullable(Schema.String.check(Schema.isMaxCodePoints(100))), at: WhenOrNull }),
 ]);
-export type SavedRecord = z.input<typeof SavedRecord>;
+export type SavedRecord = Plain<Schema.Codec.Encoded<typeof SavedRecord>>;
 
 /** What the user can change about a fact. `status: 'active'` confirms, restores or settles a dispute in its favour. */
-export const FactChange = z.object({
-  text: z.string().optional(),
-  kind: FactKind.optional(),
+export const FactChange = dropping({
+  text: optional(Schema.String),
+  kind: optional(FactKind),
   /** Null clears it. */
-  project: Project.nullable().optional(),
-  status: z.enum(['active', 'archived']).optional(),
-}).refine((c) => c.status !== 'archived' || (c.text ?? c.kind ?? c.project) === undefined, 'change a fact or archive it, not both at once');
-export type FactChange = z.input<typeof FactChange>;
+  project: optional(nullable(Project)),
+  status: optional(Schema.Literals(['active', 'archived'])),
+}).check(Schema.makeFilter((c) => c.status !== 'archived' || (c.text ?? c.kind ?? c.project) === undefined, { message: 'change a fact or archive it, not both at once' }));
+export type FactChange = Plain<Schema.Codec.Encoded<typeof FactChange>>;
 
 export interface Fact {
   id: string;
@@ -161,31 +188,31 @@ export interface SessionSummary {
   lastAt: string;
 }
 
-export const BriefQuery = z.object({
-  project: Project.optional(),
+export const BriefQuery = dropping({
+  project: optional(Project),
   /** Rough size limit in tokens (4 characters each). */
-  budget: z.coerce.number().int().min(100).max(8000).default(700),
+  budget: numberFrom(100, 8000).pipe(withDefault(700)),
   /** The calling session, left out of "recent sessions". */
-  session: Id.optional(),
+  session: optional(Id),
 });
-export type BriefQuery = z.input<typeof BriefQuery>;
+export type BriefQuery = Plain<Schema.Codec.Encoded<typeof BriefQuery>>;
 
-export const RecallQuery = z.object({
-  query: z.string().trim().min(1).max(20_000),
+export const RecallQuery = dropping({
+  query: trimmed.check(Schema.isMinCodePoints(1), Schema.isMaxCodePoints(20_000)),
   /**
    * search  someone asked: return the best matches there are
    * auto    a hook runs this on every prompt: return only strong matches, usually nothing
    */
-  mode: z.enum(['search', 'auto']).default('search'),
-  project: Project.optional(),
+  mode: Schema.Literals(['search', 'auto']).pipe(withDefault('search' as const)),
+  project: optional(Project),
   /** The calling session, never recalled back to itself. */
-  session: Id.optional(),
+  session: optional(Id),
   /** Ids already shown in this session. */
-  exclude: z.array(Id).max(500).default([]),
-  limit: z.coerce.number().int().min(1).max(50).default(12),
-  budget: z.coerce.number().int().min(50).max(16_000).default(4000),
+  exclude: many(Id, 500).pipe(withDefault([])),
+  limit: numberFrom(1, 50).pipe(withDefault(12)),
+  budget: numberFrom(50, 16_000).pipe(withDefault(4000)),
 });
-export type RecallQuery = z.input<typeof RecallQuery>;
+export type RecallQuery = Plain<Schema.Codec.Encoded<typeof RecallQuery>>;
 
 export interface RecallItem {
   /** `f_...` for a fact, `e_...` for an event. Pass it to open() for the whole record. */
@@ -269,28 +296,28 @@ export interface Connecting {
   key: string | null;
 }
 
-export const ClientChange = z.object({
-  name: z.string().transform(line).pipe(z.string().min(1).max(80)).optional(),
-  writeSpace: SpaceName.optional(),
-  readSpaces: z.array(SpaceName).min(1).max(20).optional(),
-  muted: z.boolean().optional(),
+export const ClientChange = dropping({
+  name: optional(lineOf(80)),
+  writeSpace: optional(SpaceName),
+  readSpaces: optional(Schema.Array(SpaceName).check(Schema.isMinLength(1), Schema.isMaxLength(20))),
+  muted: optional(Schema.Boolean),
 });
-export type ClientChange = z.input<typeof ClientChange>;
+export type ClientChange = Plain<Schema.Codec.Encoded<typeof ClientChange>>;
 
-const Page = { limit: z.coerce.number().int().min(1).max(500).optional(), offset: z.coerce.number().int().min(0).optional() };
-export const PageQuery = z.object(Page);
-export type PageQuery = z.output<typeof PageQuery>;
-export const FactsQuery = z.object({ status: FactStatus.optional(), kind: FactKind.optional(), space: SpaceName.optional(), project: Project.optional(), q: z.string().optional(), ...Page });
-export type FactsQuery = z.output<typeof FactsQuery>;
-export const SessionsQuery = z.object({ platform: Id.optional(), space: SpaceName.optional(), ...Page });
-export type SessionsQuery = z.output<typeof SessionsQuery>;
+export const Page = { limit: optional(numberFrom(1, 500)), offset: optional(numberFrom(0)) };
+export const PageQuery = dropping(Page);
+export type PageQuery = Plain<Schema.Schema.Type<typeof PageQuery>>;
+export const FactsQuery = dropping({ status: optional(FactStatus), kind: optional(FactKind), space: optional(SpaceName), project: optional(Project), q: optional(Schema.String), ...Page });
+export type FactsQuery = Plain<Schema.Schema.Type<typeof FactsQuery>>;
+export const SessionsQuery = dropping({ platform: optional(Id), space: optional(SpaceName), ...Page });
+export type SessionsQuery = Plain<Schema.Schema.Type<typeof SessionsQuery>>;
 
 /** History from elsewhere. `events` and `facts` come in as an agent's word at most; `records` are lines of our own export, put back as they were. */
-export const ImportInput = z.object({
-  platform: Id, space: SpaceName.optional(),
-  events: z.array(EventInput).max(100).default([]), facts: z.array(FactInput).max(500).default([]), records: z.array(SavedRecord).max(500).default([]),
+export const ImportInput = dropping({
+  platform: Id, space: optional(SpaceName),
+  events: many(EventInput, 100).pipe(withDefault([])), facts: many(FactInput, 500).pipe(withDefault([])), records: many(SavedRecord, 500).pipe(withDefault([])),
 });
-export type ImportInput = z.input<typeof ImportInput>;
+export type ImportInput = Plain<Schema.Codec.Encoded<typeof ImportInput>>;
 export type ImportResult = IngestResult & { facts: number };
 
 /** One record in full, with what surrounds it. */
@@ -318,12 +345,4 @@ export interface Stats {
   embeddings: { model: string };
   /** Null when none is set up. Not ready while it is being fetched, or when that failed; the log says which. */
   reranker: { model: string; ready: boolean } | null;
-}
-
-/** An error the caller can act on. `code` maps to an HTTP status in one place (server/http.ts). */
-export class MemoryError extends Error {
-  constructor(readonly code: 'invalid' | 'unauthorized' | 'forbidden' | 'not_found' | 'conflict', message: string) {
-    super(message);
-    this.name = 'MemoryError';
-  }
 }

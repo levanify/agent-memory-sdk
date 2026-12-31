@@ -1,123 +1,103 @@
 /** Everything a running server needs, wired together, plus the one background loop. */
+import { Database } from '@agent-kit/database/effect';
+import { Context, Effect, Fiber, FiberSet, Layer, Schedule } from 'effect';
+import { DEFAULT_MONTHLY_TOKENS, DEFAULT_PRICE } from '../settings.js';
 import type { Stats } from '../types.js';
-import { Connections, type Principal } from './connections.js';
-import { openDb, type Db, type Sql } from './db.js';
-import { DEFAULT_PRICE, DistillWorker, type DistillOptions, type DistillResult } from './distill.js';
-import { Memory } from './engine.js';
-import { builtIn, embedRows } from './meaning.js';
-import { distillerFrom, embedderFrom, type Distiller, type Embedder, type Reranker } from './models.js';
-import { forLog } from './problem.js';
+import { settleAll, type Principal } from './connections.js';
+import { admin, asUser, query } from './db.js';
+import { distil, due, type DistillOptions } from './distill.js';
+import { memoryOf } from './engine.js';
+import { builtIn, embedRows, floorOf } from './meaning.js';
+import { orLogged } from './problem.js';
+import type { Distils, Embeds, Rereads } from './models.js';
 import type { Directory } from './whose.js';
 
-export interface ServiceOptions {
-  /** Where it is, or one that is open already. */
-  database: string | Db;
-  /** Most connections to a Postgres server at once. 5 if not set. */
-  pool?: number | undefined;
-  /** See core/models.ts for the forms. Unset: no distilling. */
-  distiller?: Distiller | string | undefined;
-  embedder?: Embedder | string | undefined;
+export interface MemoriesOptions {
+  /** Unset: no distilling. */
+  readonly distiller?: Distils | undefined;
+  readonly embedder?: Embeds | undefined;
   /** Reads the best results of a search again. See core/cross-encoder.ts for the one that runs on this machine. Unset: none. */
-  reranker?: Reranker | undefined;
+  readonly reranker?: Rereads | undefined;
   /** Model tokens one memory may spend per month; null for no limit. */
-  monthlyTokenLimit?: number | null | undefined;
+  readonly monthlyTokenLimit?: number | null | undefined;
   /** Says whether somebody still has the memory that work in the background is for, and holds the credits it costs. */
-  people: Directory;
+  readonly people: Directory;
   /** Credits for a million model tokens, where work costs credits. */
-  price?: DistillOptions['price'] | undefined;
+  readonly price?: DistillOptions['price'] | undefined;
 }
 
-export const DEFAULT_MONTHLY_TOKENS = 5_000_000;
-const TICK_MS = 60_000;
+const TICK = '60 seconds';
 const EMBED_BATCH = 64;
 const USERS_AT_ONCE = 4;
 
-export class Service {
-  readonly connections: Connections;
-  private timer: NodeJS.Timeout | undefined;
-  private working: Promise<void> | undefined;
-
-  private constructor(readonly db: Db, private readonly distiller: Distiller | null, private readonly embedder: Embedder, private readonly reranker: Reranker | null, private readonly distilling: DistillOptions) {
-    this.connections = new Connections(db);
-  }
-
-  static async open(o: ServiceOptions): Promise<Service> {
-    const distiller = typeof o.distiller === 'object' ? o.distiller : distillerFrom(o.distiller);
-    const embedder = typeof o.embedder === 'object' ? o.embedder : embedderFrom(o.embedder) ?? builtIn;
-    const db = typeof o.database === 'string' ? await openDb(o.database, { pool: o.pool }) : o.database;
-    // Vectors from different models cannot be compared, so a change of model starts them over.
-    for (const t of ['events', 'facts']) await db.admin.query(`update ${t} set embedding = null, embedding_model = null where embedding_model <> $1`, [embedder.name]);
-    const service = new Service(db, distiller, embedder, o.reranker ?? null, {
-      people: o.people, price: o.price ?? DEFAULT_PRICE, monthlyTokenLimit: o.monthlyTokenLimit === undefined ? DEFAULT_MONTHLY_TOKENS : o.monthlyTokenLimit,
-    });
-    await service.connections.settleAll();
-    return service;
-  }
-
-  memory(who: Principal): Memory { return new Memory(this.db, { embedder: this.embedder, reranker: this.reranker }, who); }
-
-  get canDistil(): boolean { return this.distiller !== null; }
-  private worker(): DistillWorker | null { return this.distiller && new DistillWorker(this.db, this.connections, this.distiller, this.distilling); }
-
-  /** Distil one memory's pending turns now. */
-  async distil(userId: string): Promise<DistillResult | null> { return (await this.worker()?.run(userId)) ?? null; }
-
-  /** Run the background work. Any number of processes may do this at once; the database keeps them apart. */
-  startWorker(log: (message: string) => void): void {
-    const work = () => {
-      this.working ??= this.tick(log).catch((e: Error) => log(`background work failed: ${forLog(e)}`)).finally(() => { this.working = undefined; });
-    };
-    // At once: after an upgrade there may be a whole history to give vectors to.
-    work();
-    this.timer = setInterval(work, TICK_MS);
-    this.timer.unref();
-  }
-
-  async tick(log: (message: string) => void = () => {}): Promise<void> {
-    await this.embedPending().catch((e: Error) => log(`embedding failed, will retry: ${forLog(e)}`));
-    const worker = this.worker();
-    if (!worker) return;
-    const users = await worker.due();
-    await Promise.all(Array.from({ length: USERS_AT_ONCE }, async () => {
-      for (let u = users.shift(); u; u = users.shift()) {
-        const r = await worker.run(u).catch((e: Error) => { log(`distilling failed for user ${u}, will retry: ${forLog(e)}`); return null; });
-        if (r?.events) log(`distilled ${r.events} turns into ${r.facts} facts for user ${u}`);
-      }
-    }));
-  }
+const make = Effect.fnUntraced(function* ({ distiller = undefined, embedder = builtIn, reranker = undefined, people, ...options }: MemoriesOptions) {
+  const db = yield* Database;
+  const here = Effect.provideService(Database, db);
+  const limits: DistillOptions = { people, price: options.price ?? DEFAULT_PRICE, monthlyTokenLimit: options.monthlyTokenLimit === undefined ? DEFAULT_MONTHLY_TOKENS : options.monthlyTokenLimit };
+  // Vectors from different models cannot be compared, so a change of model starts them over.
+  for (const table of ['events', 'facts']) yield* admin.query(`update ${table} set embedding = null, embedding_model = null where embedding_model <> $1`, [embedder.name]);
+  yield* settleAll;
+  const models = { embedder, floor: yield* floorOf(embedder), reranker: reranker ?? null };
+  const distilled = distiller && distil(distiller, limits);
 
   /** Give rows their vectors that were not given one while saving. Two workers doing the same row waste a little and break nothing. */
-  async embedPending(): Promise<number> {
+  const embedPending = Effect.gen(function* () {
     let done = 0;
-    for (let n = 0; (n = await embedRows(this.db.admin, this.embedder, EMBED_BATCH)); done += n);
+    for (let n = 0; (n = yield* embedRows(admin.query, embedder, EMBED_BATCH)); done += n);
     return done;
-  }
+  }).pipe(here);
 
-  async stats(userId: string): Promise<Stats> {
-    const ask = (sql: Sql) => async <T>(text: string): Promise<T[]> => (await sql.query<T>(text, [userId])).rows;
-    const { events, facts, platforms, usage } = await this.db.asUser(userId, async (sql) => {
-      const one = ask(sql);
-      const [events] = await one<{ n: number; sessions: number; pending: number }>(
-      `select count(*)::int as n, count(distinct (platform, session))::int as sessions, count(*) filter (where distilled_at is null)::int as pending from events where user_id = $1`);
-      const facts = await one<{ status: keyof Stats['facts']; n: number }>('select status, count(*)::int as n from facts where user_id = $1 group by status');
-      const platforms = await one<{ platform: string; events: number; last_at: Date }>('select platform, count(*)::int as events, max(at) as last_at from events where user_id = $1 group by platform order by 2 desc');
-      const [usage] = await one<{ calls: number; i: number; o: number }>(`select calls, input_tokens::float as i, output_tokens::float as o from model_usage where user_id = $1 and month = date_trunc('month', now())::date`);
-      return { events, facts, platforms, usage };
-    });
-    const [work] = await ask(this.db.admin)<{ last_error: string | null }>('select last_error from distilling where user_id = $1');
-    return {
-      events: events!.n, sessions: events!.sessions, pending: events!.pending,
-      facts: { active: 0, superseded: 0, disputed: 0, archived: 0, ...Object.fromEntries(facts.map((f) => [f.status, f.n])) },
-      platforms: platforms.map((p) => ({ platform: p.platform, events: p.events, lastAt: p.last_at.toISOString() })),
-      llm: { model: this.distiller?.name ?? null, monthCalls: usage?.calls ?? 0, monthInputTokens: usage?.i ?? 0, monthOutputTokens: usage?.o ?? 0, monthTokenLimit: this.distilling.monthlyTokenLimit, lastError: work?.last_error ?? null },
-      embeddings: { model: this.embedder.name },
-      reranker: this.reranker && { model: this.reranker.name, ready: this.reranker.ready },
-    };
-  }
+  const distilOne = Effect.fnUntraced(function* (work: NonNullable<typeof distilled>, userId: string) {
+    const r = yield* orLogged(`distilling failed for user ${userId}, will retry`, work(userId));
+    if (r?.events) yield* Effect.logInfo(`distilled ${r.events} turns into ${r.facts} facts for user ${userId}`);
+  });
+  const tick = Effect.gen(function* () {
+    yield* orLogged('embedding failed, will retry', embedPending);
+    if (distilled) yield* Effect.forEach(yield* due(), (userId) => distilOne(distilled, userId), { concurrency: USERS_AT_ONCE, discard: true });
+  }).pipe(here);
 
-  async close(): Promise<void> {
-    clearInterval(this.timer);
-    await this.working;
-    await this.db.close();
-  }
+  const begun = yield* FiberSet.make();
+  yield* Effect.addFinalizer(() => FiberSet.awaitEmpty(begun));
+  /** What has begun is finished, also when whoever asked for it has left, and before the database closes. */
+  const finish = <A, E, R>(work: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> => Effect.flatMap(FiberSet.run(begun, work), Fiber.join);
+
+  return {
+    memory: (who: Principal) => memoryOf(db, models, who),
+    canDistil: distilled !== undefined,
+    /** Distil one memory's pending turns now. Null when there is no model, or somebody else is at it. */
+    distil: (userId: string) => (distilled ? distilled(userId).pipe(here) : Effect.succeed(null)),
+    /** One round of the background work. Any number of processes may do this at once; the database keeps them apart. */
+    tick,
+    /** Round after round, at once and then every minute: after an upgrade there may be a whole history to give vectors to. */
+    work: orLogged('background work failed', finish(tick)).pipe(Effect.repeat(Schedule.windowed(TICK))),
+    embedPending, finish,
+    stats: (userId: string) => stats(userId, { distiller, embedder, reranker, monthlyTokenLimit: limits.monthlyTokenLimit }).pipe(here),
+  };
+});
+
+const stats = Effect.fn('Memories.stats')(function* (userId: string, { distiller, embedder, reranker, monthlyTokenLimit }: { distiller: Distils | undefined; embedder: Embeds; reranker: Rereads | undefined; monthlyTokenLimit: number | null }) {
+  const { events, facts, platforms, usage } = yield* asUser(userId)(Effect.gen(function* () {
+    const ask = <T extends object>(text: string) => Effect.map(query<T>(text, [userId]), ({ rows }) => rows);
+    const [events] = yield* ask<{ n: number; sessions: number; pending: number }>(
+      'select count(*)::int as n, count(distinct (platform, session))::int as sessions, count(*) filter (where distilled_at is null)::int as pending from events where user_id = $1');
+    const facts = yield* ask<{ status: keyof Stats['facts']; n: number }>('select status, count(*)::int as n from facts where user_id = $1 group by status');
+    const platforms = yield* ask<{ platform: string; events: number; last_at: Date }>('select platform, count(*)::int as events, max(at) as last_at from events where user_id = $1 group by platform order by 2 desc');
+    const [usage] = yield* ask<{ calls: number; i: number; o: number }>(`select calls, input_tokens::float as i, output_tokens::float as o from model_usage where user_id = $1 and month = date_trunc('month', now())::date`);
+    return { events, facts, platforms, usage };
+  }));
+  const [work] = (yield* admin.query<{ last_error: string | null }>('select last_error from distilling where user_id = $1', [userId])).rows;
+  const answer: Stats = {
+    events: events?.n ?? 0, sessions: events?.sessions ?? 0, pending: events?.pending ?? 0,
+    facts: { active: 0, superseded: 0, disputed: 0, archived: 0, ...Object.fromEntries(facts.map((f) => [f.status, f.n])) },
+    platforms: platforms.map((p) => ({ platform: p.platform, events: p.events, lastAt: p.last_at.toISOString() })),
+    llm: { model: distiller?.name ?? null, monthCalls: usage?.calls ?? 0, monthInputTokens: usage?.i ?? 0, monthOutputTokens: usage?.o ?? 0, monthTokenLimit: monthlyTokenLimit, lastError: work?.last_error ?? null },
+    embeddings: { model: embedder.name },
+    reranker: reranker ? { model: reranker.name, ready: reranker.isReady() } : null,
+  };
+  return answer;
+});
+
+/** All memories of a server. What one agent may do with one of them is in `memory`. */
+export class Memories extends Context.Service<Memories, Effect.Success<ReturnType<typeof make>>>()('agent-memory/Memories') {
+  static readonly layer = (options: MemoriesOptions) => Layer.effect(Memories, make(options));
 }

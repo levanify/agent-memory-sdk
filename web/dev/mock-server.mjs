@@ -6,6 +6,7 @@
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { randomBytes } from 'node:crypto';
+import { stripTypeScriptTypes } from 'node:module';
 import { extname, join, normalize, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CLIENTS, CONVERSATIONS, FACTS, LEARNED } from './sample-data.mjs';
@@ -297,7 +298,8 @@ async function serveFile(path, res) {
   const type = TYPES[extname(file)];
   const headers = { 'content-security-policy': "default-src 'self'", 'x-content-type-options': 'nosniff', 'cache-control': 'no-store' };
   if (!type || !file.startsWith(WEB.endsWith(sep) ? WEB : WEB + sep)) return res.writeHead(404, headers).end('Not found');
-  const body = await readFile(file).catch(() => null);
+  const script = () => readFile(file.replace(/js$/, 'ts'), 'utf8').then(stripTypeScriptTypes);
+  const body = await (extname(file) === '.js' ? script() : readFile(file)).catch(() => null);
   return body ? res.writeHead(200, { ...headers, 'content-type': type }).end(body) : res.writeHead(404, headers).end('Not found');
 }
 

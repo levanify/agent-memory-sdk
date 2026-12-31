@@ -13,8 +13,10 @@
  */
 import { appendFileSync, existsSync, readFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
+import { Effect, Exit, Scope } from 'effect';
 import { crossEncoder } from '../src/core/cross-encoder.js';
-import { Service } from '../src/core/service.js';
+import { logTo } from '../src/core/problem.js';
+import { Service } from '../src/runtime.js';
 import { heldOut, load, nobody, turnsOf, type Question } from './data.js';
 
 const { values, positionals } = parseArgs({ allowPositionals: true, options: {
@@ -36,12 +38,13 @@ interface Result {
 const saved = (): Result[] => (values.save && existsSync(values.save) ? readFileSync(values.save, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l) as Result) : []);
 const results = new Map(saved().map((r) => [r.id, r]));
 
-const reranker = values.rerank ? crossEncoder(values.rerank, (m) => console.error(m), 600_000) : undefined;
-for (let i = 0; reranker && !reranker.ready; i++) { if (i > 1800) throw new Error('The reranker did not get ready.'); await new Promise((r) => setTimeout(r, 500)); }
+const untilTheEnd = Scope.makeUnsafe();
+const reranker = values.rerank ? await Effect.runPromise(crossEncoder({ folder: values.rerank, environment: process.env, patienceMs: 600_000 }).pipe(Scope.provide(untilTheEnd), Effect.provide(logTo((m) => console.error(m))))) : undefined;
+for (let i = 0; reranker && !reranker.isReady(); i++) { if (i > 1800) throw new Error('The reranker did not get ready.'); await new Promise((r) => setTimeout(r, 500)); }
 const service = await Service.open({ database: values.db, people: nobody, reranker: reranker && {
   name: reranker.name, ready: true,
   score: async (q, p) => {
-    const s = await reranker.score(q, p);
+    const s = await Effect.runPromise(reranker.score(q, p));
     if (!s) throw new Error('The reranker did not answer. Going on without it would quietly lower the score.');
     return s;
   },
@@ -88,6 +91,7 @@ await Promise.all(Array.from({ length: Number(values.at) }, async () => {
   }
 }));
 await service.close();
+await Effect.runPromise(Scope.close(untilTheEnd, Exit.void));
 
 for (const r of saved()) results.set(r.id, r);
 const done = questions.flatMap((q) => { const r = results.get(q.question_id); return r ? [{ q, r }] : []; });

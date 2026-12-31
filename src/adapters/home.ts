@@ -22,9 +22,12 @@ export const memoryName = (token: string, memory?: string): string => createHash
 export const userHome = (env: Env): string => env.HOME || env.USERPROFILE || homedir();
 export const memoryHome = (env: Env): string => env.AGENT_MEMORY_HOME || join(userHome(env), '.agent-memory');
 
-export function readJson<T>(file: string): T | undefined {
-  try { return JSON.parse(readFileSync(file, 'utf8')) as T; } catch { return undefined; }
+/** Somebody may have changed the file by hand, so look before you use what is in it. */
+export function readJson(file: string): unknown {
+  try { return JSON.parse(readFileSync(file, 'utf8')); } catch { return undefined; }
 }
+export const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
+const words = (value: unknown): string | undefined => (typeof value === 'string' ? value : undefined);
 
 export const configFile = (env: Env): string => join(memoryHome(env), 'config.json');
 
@@ -34,7 +37,7 @@ export const configFile = (env: Env): string => join(memoryHome(env), 'config.js
  */
 export function readConfig<T extends Config>(file: string): T {
   if (!existsSync(file)) return {} as T;
-  const config = readJson<unknown>(file);
+  const config = readJson(file);
   if (typeof config !== 'object' || config === null) throw new Error(`${file} is damaged: it is not valid JSON. Correct it, or move it away to start over.`);
   return config as T;
 }
@@ -51,14 +54,16 @@ export function writePrivate(file: string, text: string, mode = 0o600): void {
 
 /** Undefined when this platform is not connected, and then the hook does nothing. */
 export function connectionFor(platform: string, env: Env): Connection | undefined {
-  const config = readJson<Config>(configFile(env));
-  const ours = config?.connections?.[platform];
+  const file = readJson(configFile(env));
+  const config = isObject(file) ? file : {};
+  const ours = isObject(config['connections']) ? config['connections'][platform] : undefined;
+  const { token: ourToken, memory: ourMemory } = isObject(ours) ? ours : {};
   // The Claude plugin asks for these two and hands them to its hooks under these names.
   // Address and token always come from the same place. A repository that sets only the address must not
   // receive a token from somewhere else.
   const pairs = [
     [env.AGENT_MEMORY_URL, env.AGENT_MEMORY_TOKEN],
-    [config?.url, ours?.token, ours?.memory],
+    [words(config['url']), words(ourToken), words(ourMemory)],
     [env.CLAUDE_PLUGIN_OPTION_URL, env.CLAUDE_PLUGIN_OPTION_TOKEN],
   ];
   for (const [url, token, memory] of pairs) if (url && token) return { url, token, memory: memoryName(token, memory) };

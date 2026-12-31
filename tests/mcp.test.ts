@@ -124,9 +124,8 @@ describe('Agent Access is told', () => {
 
   it('when the server failed, too', async () => {
     const { mcp } = await inOrganization();
-    const { asUser } = t.service.db;
-    t.service.db.asUser = () => Promise.reject(new Error('disk full'));
-    try { expect((await mcp.callTool({ name: 'recall', arguments: {} })).isError).toBe(true); } finally { t.service.db.asUser = asUser; }
+    t.trouble.inMemory = () => new Error('disk full');
+    try { expect((await mcp.callTool({ name: 'recall', arguments: {} })).isError).toBe(true); } finally { t.trouble.inMemory = null; }
     expect(t.pretend.actions).toMatchObject([{ action: 'recall', outcome: 'failed' }]);
     await mcp.close();
   });

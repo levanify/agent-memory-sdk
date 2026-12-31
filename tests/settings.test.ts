@@ -1,25 +1,30 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { settingsFromEnv } from '../src/server/main.js';
+import { People } from '@agent-access/client/effect';
+import { Effect } from 'effect';
+import { peopleOf } from '../src/server/main.js';
+import { readSettings } from '../src/settings.js';
 
-const read = (env: Record<string, string> = {}) => settingsFromEnv(env, { database: '/data', models: '/models', ownerKey: () => 'made on this computer' });
+const read = (env: Record<string, string> = {}) => Effect.runSync(readSettings(env, { database: '/data', models: '/models' }));
+/** Who says who people are. */
+const kind = (env: Record<string, string> = {}) => Effect.runPromise(Effect.map(People, (people) => people.kind).pipe(Effect.provide(peopleOf(read(env), () => 'made on this computer'))));
 const access = { AGENT_ACCESS_URL: 'https://access.example.com', AGENT_ACCESS_ID: 'memory', AGENT_ACCESS_SECRET: 'x'.repeat(40) };
 
 describe('settings', () => {
-  it('need nothing on your own computer', () => {
-    expect(read().people.kind).toBe('me');
+  it('need nothing on your own computer', async () => {
+    expect(await kind()).toBe('me');
     expect(read()).toMatchObject({ database: '/data', port: 7490, host: '127.0.0.1', origin: 'http://127.0.0.1:7490', monthlyTokenLimit: 5_000_000 });
     expect(read().rerankFolder).toBeUndefined();
   });
 
-  it('have to say who may come in, wherever others could reach it', () => {
+  it('have to say who may come in, wherever others could reach it', async () => {
     for (const open of [{ HOST: '0.0.0.0' }, { AGENT_MEMORY_ORIGIN: 'https://memory.example.com' }] as Record<string, string>[]) {
       expect(() => read(open)).toThrow(/AGENT_ACCESS_URL.*OWNER_KEY/);
-      expect(read({ ...open, ...access }).people.kind).toBe('access');
-      expect(read({ ...open, OWNER_KEY: 'a key that is long enough' }).people.kind).toBe('me');
+      expect(await kind({ ...open, ...access })).toBe('access');
+      expect(await kind({ ...open, OWNER_KEY: 'a key that is long enough' })).toBe('me');
     }
-    expect(() => read({ ...access, OWNER_KEY: 'a key that is long enough' })).toThrow(/only one/);
+    await expect(kind({ ...access, OWNER_KEY: 'a key that is long enough' })).rejects.toThrow(/only one/);
     expect(() => read({ ...access, AGENT_MEMORY_ORIGIN: 'http://memory.example.com' })).toThrow(/https/);
   });
 

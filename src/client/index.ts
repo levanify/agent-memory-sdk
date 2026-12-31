@@ -125,11 +125,17 @@ export class MemoryClient {
       redirect: 'error',
     });
     if (response.ok) return response;
-    const error = (await response.json().catch(() => null) as { error?: { code?: string; message?: string } } | null)?.error;
-    throw new MemoryHttpError(response.status, error?.code ?? 'http_error', error?.message ?? `The memory server answered ${response.status}.`);
+    const { code, message } = errorIn(await response.json().catch(() => null));
+    throw new MemoryHttpError(response.status, code ?? 'http_error', message ?? `The memory server answered ${response.status}.`);
   }
 }
 
+/** What a proxy in between answers has none. */
+function errorIn(body: unknown): { code?: string | undefined; message?: string | undefined } {
+  if (typeof body !== 'object' || body === null || !('error' in body) || typeof body.error !== 'object' || body.error === null) return {};
+  const { code, message }: { code?: unknown; message?: unknown } = body.error;
+  return { code: typeof code === 'string' ? code : undefined, message: typeof message === 'string' ? message : undefined };
+}
 const seg = encodeURIComponent;
 function search(query: Query): string {
   const pairs = Object.entries(query).filter((p): p is [string, string | number | boolean] => p[1] !== undefined);

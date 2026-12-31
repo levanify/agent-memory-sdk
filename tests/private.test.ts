@@ -1,7 +1,6 @@
 /** Nothing of a memory gets into the log of the server, into an error or into what Agent Access is told, whatever goes wrong. */
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import type { Embedder } from '../src/core/models.js';
-import type { Db } from '../src/core/db.js';
 import { connectMcp, openApp, openTest, origin, type App } from './helpers.js';
 
 /** The words of a memory. A database, a model and a parser all like to repeat what they could not handle. */
@@ -19,7 +18,7 @@ beforeEach(async () => {
 afterEach(() => t.close());
 
 /** From here on the database fails for whoever asks about their memory. */
-const breakDatabase = () => { t.service.db.asUser = (() => Promise.reject(repeats())) satisfies Db['asUser']; };
+const breakDatabase = () => { t.trouble.inMemory = repeats; };
 
 it('a failing database leaves its kind in the log, and not what it says', async () => {
   const p = await t.person();
@@ -37,7 +36,7 @@ it('a failing database leaves its kind in the log, and not what it says', async 
     expect(answer).not.toContain(SECRET);
   }
   expect(app.logs).toHaveLength(3);
-  for (const line of app.logs) expect(line).toMatch(/failed: DatabaseError 22P02/);
+  for (const line of app.logs) expect(line).toMatch(/failed: DatabaseError \(22P02\)/);
   expect(app.logs[0]).toContain('GET /v1/items/:id');
   expect(app.logs.join()).not.toContain(SECRET);
 });

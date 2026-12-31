@@ -51,14 +51,23 @@ jobs:
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: { node-version-file: .node-version, cache: pnpm }
-      - run: pnpm install --frozen-lockfile --ignore-scripts
-      - run: npm pack && npm install -g ./agent-memory-sdk-*.tgz
+      - run: scripts/pack.sh "$RUNNER_TEMP"
+      # Into an empty folder and for the whole computer: npm puts the packages inside at different places.
+      - working-directory: ${{ runner.temp }}
+        run: |
+          mkdir folder && cd folder && npm init -y > /dev/null
+          npm install ../agent-memory-sdk.tgz
+          npx agent-memory start
+          npx agent-memory stop
+          rm -r ~/.agent-memory
+      - run: npm install -g "$RUNNER_TEMP/agent-memory-sdk.tgz"
       - working-directory: ${{ runner.temp }}
         run: |
           agent-memory start
           agent-memory remember "Uses metric units"
           agent-memory recall "kilometres or miles" | tee /dev/stderr | grep -q "Uses metric units"
           curl -fsS http://127.0.0.1:7490/ | grep -q "<html"
+          curl -fsS http://127.0.0.1:7490/js/update.js | grep -q "export function update"
           agent-memory connect codex
           agent-memory status
           agent-memory stop
@@ -71,6 +80,7 @@ jobs:
           printf 'POSTGRES_PASSWORD=%s\nOWNER_KEY=%s\n' "$(openssl rand -hex 24)" "$key" > .env
           docker compose up -d --build --wait
           memory() { docker compose exec -T -e AGENT_MEMORY_OWNER_KEY="$key" -e AGENT_MEMORY_HOME=/tmp/m server agent-memory "$@"; }
+          curl -fsS http://127.0.0.1:7490/js/update.js | grep -q "export function update"
           memory login http://127.0.0.1:7490
           memory remember "Uses metric units"
           docker compose restart server

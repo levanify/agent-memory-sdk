@@ -54,7 +54,11 @@ const it = test.extend<Record<'here' | 'there' | 'empty', ReturnType<typeof comp
   there: async ({}, use) => { const c = computer(); await use(c); await c.end(); },
 }).concurrent;
 
-beforeAll(() => { execFileSync(process.execPath, [join(root, 'node_modules/typescript/bin/tsc'), '-p', join(root, 'tsconfig.build.json')]); }, 60_000);
+/** As `pnpm build` does it. */
+beforeAll(() => {
+  execFileSync(process.execPath, [join(root, 'node_modules/typescript/bin/tsc'), '-p', join(root, 'tsconfig.build.json')]);
+  execFileSync(process.execPath, [join(root, 'scripts/pages.mjs')], { stdio: 'pipe' });
+}, 60_000);
 
 it('never opens the same memory twice, and moves to another port when asked properly', async ({ empty: { env, run } }) => {
   const [a, b] = [await freePort(), await freePort()];
@@ -320,8 +324,8 @@ it('disconnects an agent and leaves its files as they were', async ({ here: { ho
 it('with Agent Access, sends agents there to sign in and tells it everything before it stops', async ({ here: { env }, expect }) => {
   const told: { action: string; outcome: string }[] = [];
   let busy = true;
-  const organizations = [{ id: 'org_1', name: 'Studio', role: 'member' }];
-  const agent = { person: { id: 'usr_1', name: 'Ada', email: 'ada@example.com' }, organizations, principals: ['person:usr_1', 'organization:org_1', 'member:org_1:usr_1'], agent: { id: 'agt_1', name: 'ChatGPT' }, organization: 'org_1', scopes: ['read', 'write'] };
+  const organizations = [{ id: 'org_1', name: 'Studio', role: 'member', rules: { shareOutside: true, sharePublicly: false } }];
+  const agent = { person: { id: 'usr_1', name: 'Ada', email: 'ada@example.com', confirmed: true }, organizations, principals: ['person:usr_1', 'organization:org_1', 'member:org_1:usr_1'], agent: { id: 'agt_1', name: 'ChatGPT' }, signedOutAt: null, organization: 'org_1', scopes: ['read', 'write'] };
   const access = createHttpServer((req, res) => {
     let body = '';
     req.on('data', (d) => { body += d; }).on('end', () => {

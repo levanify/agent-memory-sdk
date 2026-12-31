@@ -1,6 +1,6 @@
 /** What a search finds, and how much of it an agent gets. */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { RejectedInput } from '../src/core/models.js';
+import { RejectedInput } from '../src/core/problem.js';
 import { wordPrefix } from '../src/core/access.js';
 import { toVector } from '../src/core/text.js';
 import { openTest, topics } from './helpers.js';
@@ -93,7 +93,7 @@ describe('recall', () => {
 
   it('finds by meaning when an embedder is set, and still works when it is down', async () => {
     let up = true;
-    const s = await openTest({ embedder: { name: 'topics', embed: (x) => (x.some((y) => y.includes('TOOLONG')) ? Promise.reject(new RejectedInput('too long')) : up ? topics.embed(x) : Promise.reject(new Error('down'))) } });
+    const s = await openTest({ embedder: { name: 'topics', embed: (x) => (x.some((y) => y.includes('TOOLONG')) ? Promise.reject(new RejectedInput({ ours: 'too long' })) : up ? topics.embed(x) : Promise.reject(new Error('down'))) } });
     try {
       const p = await s.person();
       const a = await p.connect('codex');
@@ -105,6 +105,17 @@ describe('recall', () => {
       await s.service.embedPending();
       expect((await a.memory.recall({ query: 'food' })).items[0]!.text).toContain('pizza');
       up = false;
+      expect((await a.memory.recall({ query: 'labrador' })).items).toHaveLength(1);
+    } finally { await s.close(); }
+  });
+
+  it('goes by words when the embedder of a program answers something that is no list', async () => {
+    let isWell = true;
+    const s = await openTest({ embedder: { name: 'own', instant: true, embed: async (texts) => (isWell ? texts.map(() => [1, 0]) : JSON.parse('null')) } });
+    try {
+      const a = await (await s.person()).connect('codex');
+      await a.memory.ingest([turn(1, 'Biscuit the labrador turned three')]);
+      isWell = false;
       expect((await a.memory.recall({ query: 'labrador' })).items).toHaveLength(1);
     } finally { await s.close(); }
   });

@@ -1,6 +1,6 @@
 /** Who sees what, and that what was erased is gone. */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { openTest } from './helpers.js';
+import { fact, openTest, scripted } from './helpers.js';
 
 let t: Awaited<ReturnType<typeof openTest>>;
 beforeAll(async () => { t = await openTest(); });
@@ -145,6 +145,35 @@ describe('erasing', () => {
     expect(edited.sources).toEqual([e!.id]);
     await p.owner.eraseEvents({ ids: [e!.id] });
     expect((await p.owner.facts()).total).toBe(0);
+  });
+
+  it('leaves nothing about a person in any table once their memory is erased', async () => {
+    const own = await openTest({ distiller: scripted({ facts: [fact('Keeps a heron called Zebedee', [1])] }) });
+    /** Every row of every table, as text. A table that is added later is looked at too. */
+    const everything = async () => {
+      const { rows } = await own.service.db.admin.query<{ name: string }>(`select relname as name from pg_class where relkind = 'r' and relnamespace = 'public'::regnamespace order by 1`);
+      const texts: string[] = [];
+      for (const { name } of rows) texts.push(...(await own.service.db.admin.query<{ row: string }>(`select row_to_json(t)::text as row from "${name}" t`)).rows.map((r) => `${name} ${r.row}`));
+      return texts;
+    };
+    try {
+      const other = await own.person('Bob');
+      await other.owner.remember({ text: 'Keeps bees' });
+      const before = (await everything()).sort();
+      const p = await own.person();
+      const a = await p.connect('codex');
+      const b = await p.connect('cursor');
+      await a.memory.ingest([turn(1, 'my heron is called Zebedee')]);
+      expect(await own.service.distil(p.userId)).toEqual({ events: 1, facts: 1 });
+      await b.memory.recall({ query: 'heron' });
+      const gone = await p.owner.remember({ text: 'Zebedee bites' });
+      await p.owner.eraseFact(gone.id, true);
+      await own.service.connections.update(p.userId, b.client.id, { muted: true });
+      const tables = new Set((await everything()).filter((row) => row.includes(p.userId)).map((row) => row.split(' ')[0]));
+      expect([...tables]).toEqual(['audit', 'clients', 'distilling', 'events', 'fact_sources', 'facts', 'model_usage', 'tombstones', 'users']);
+      await own.service.connections.erase(p.userId);
+      expect((await everything()).sort()).toEqual(before);
+    } finally { await own.close(); }
   });
 
   it('deletes a person completely', async () => {

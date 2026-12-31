@@ -267,6 +267,21 @@ describe('what is saved', () => {
   });
 });
 
+it.each(['{}', '7', '{"shown":7,"turn":{}}', '{"shown":[1,"f_1"],"turn":"x"}'])('saves the turn also when %s stands where it keeps its place', async (damaged) => {
+  const s = scenario('claude-code', repo);
+  await run('claude-code', 'start', s.events.start);
+  const state = join(memory(), 'state');
+  for (const name of readdirSync(state).filter((n) => n.endsWith('.json'))) writeFileSync(join(state, name), damaged);
+  const prompt: unknown = JSON.parse(await run('claude-code', 'prompt', s.events.prompt));
+  expect(s.injected.prompt?.(prompt)).toBe(server.recall.text);
+  await run('claude-code', 'stop', s.events.stop);
+  expect([...server.turns.values()]).toEqual([expect.objectContaining({ user: PROMPT, assistant: ANSWER })]);
+});
+it('sends nothing with a key that is not a text', () => {
+  writeFileSync(join(memory(), 'config.json'), '{"url":"https://memory.example","connections":{"codex":{"token":7},"cursor":"x"}}');
+  for (const host of ['codex', 'cursor', 'claude-code']) expect(connectionFor(host, env)).toBeUndefined();
+});
+
 it('cuts text that is over the limit of the host, and closes the block', async () => {
   server.brief.text = `<agent-memory>\n${'A fact about the user.\n'.repeat(1000)}</agent-memory>`;
   const out = JSON.parse(await run('claude-code', 'start', scenario('claude-code', repo).events.start)).hookSpecificOutput.additionalContext;

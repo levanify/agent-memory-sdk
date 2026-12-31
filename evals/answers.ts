@@ -14,7 +14,7 @@
 import { spawn } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
-import { Service } from '../src/core/service.js';
+import { Service } from '../src/runtime.js';
 import { heldOn, heldOut, holdsEvidence, load, nobody, order, turnsOf, type Question } from './data.js';
 
 interface Answer { id: string; answer: string }

@@ -2,23 +2,13 @@
  * The process that does the reading for cross-encoder.ts. The runtime works in long stretches during which
  * its process can do nothing else, and may hang or crash; here neither touches the server.
  *
- * It imports nothing else of ours, so that Node can also run it before it is compiled.
+ * It imports only types of ours, so that Node can also run it before it is compiled.
  */
 import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { Tokenizer } from '@huggingface/tokenizers';
-
-/** Where everything is, and how to run it. The files have been checked. */
-export interface Setup {
-  /** The package.json of the installed onnxruntime-node. */
-  runtime: string;
-  provider: 'webgpu' | 'cpu'; threads: number;
-  network: string; tokenizer: string; tokenizerConfig: string; dense: string; norm: string; out: string;
-}
-/** `until` is a time as Date.now() gives it. */
-export interface Task { id: number; question: string; passages: string[]; until: number }
-/** Null when it was not done by then. */
-export interface Answer { id: number; scores: number[] | null }
+import { Cause, Clock, Effect, Exit, Queue, Schema } from 'effect';
+import type { Answer, Setup, Task } from './cross-encoder.js';
 
 /** Question and passage together; what is longer is cut. */
 const MAX_TOKENS = 512;
@@ -33,31 +23,18 @@ interface Runtime {
   Tensor: new (type: 'int64', data: BigInt64Array, shape: number[]) => object;
 }
 
-process.on('disconnect', () => process.exit());
-// Ctrl-C reaches both. This one ends with the server.
-process.on('SIGINT', () => {});
-// The server starts another one. A graphics chip that was lost, for example, does not come back in this process.
-// Once it reads, what went wrong may quote what it was reading, and this goes to the log.
-let reading = false;
-process.on('uncaughtException', (e) => { console.error(`reranker: ${reading ? e.name : e.message}`); process.exit(1); });
+class NotRead extends Schema.TaggedError<NotRead, { readonly brand: unique symbol }>()('NotRead', { kind: Schema.String, message: Schema.String }) {}
+const attempt = <A>(work: () => Promise<A>) => Effect.tryPromise({ try: work, catch: (e) => (e instanceof Error ? new NotRead({ kind: e.name, message: e.message }) : new NotRead({ kind: 'Error', message: String(e) })) });
+const file = (path: string) => attempt(() => readFile(path));
 
-const score = await load(JSON.parse(process.argv[2]!) as Setup);
-// The first full batch is slow, as a graphics chip has to be prepared for it. Better now than when someone waits.
-await score({ id: 0, question: 'ready?', passages: Array.from({ length: BATCH }, () => 'word '.repeat(MAX_TOKENS)), until: Infinity });
-let turn: Promise<void> = Promise.resolve();
-process.on('message', (task: Task) => {
-  reading = true;
-  turn = turn.then(async () => { process.send!({ id: task.id, scores: await score(task) } satisfies Answer); });
-});
-process.send!('ready');
+/** Gives what scores the passages of a question. Null when that is not done in time. */
+const load = Effect.fnUntraced(function* (at: Setup) {
+  const ort: Runtime = createRequire(at.runtime)('onnxruntime-node');
+  const session = yield* attempt(() => ort.InferenceSession.create(at.network, { executionProviders: [at.provider], intraOpNumThreads: at.threads, logSeverityLevel: 3 }));
+  const encoder = new Tokenizer(JSON.parse((yield* file(at.tokenizer)).toString('utf8')), JSON.parse((yield* file(at.tokenizerConfig)).toString('utf8')));
+  const head = headOf({ ...tensors(yield* file(at.dense), 'dense.'), ...tensors(yield* file(at.norm), 'norm.'), ...tensors(yield* file(at.out), 'out.') });
 
-async function load(at: Setup): Promise<(task: Task) => Promise<number[] | null>> {
-  const ort = createRequire(at.runtime)('onnxruntime-node') as Runtime;
-  const session = await ort.InferenceSession.create(at.network, { executionProviders: [at.provider], intraOpNumThreads: at.threads, logSeverityLevel: 3 });
-  const encoder = new Tokenizer(JSON.parse(await readFile(at.tokenizer, 'utf8')), JSON.parse(await readFile(at.tokenizerConfig, 'utf8')));
-  const head = headOf({ ...tensors(await readFile(at.dense), 'dense.'), ...tensors(await readFile(at.norm), 'norm.'), ...tensors(await readFile(at.out), 'out.') });
-
-  return async ({ question, passages, until }) => {
+  return Effect.fnUntraced(function* ({ question, passages, until }: Task) {
     const asked = encoder.encode(question).ids;
     const end = asked.at(-1)!;
     const start = asked.length > MAX_QUESTION_TOKENS ? [...asked.slice(0, MAX_QUESTION_TOKENS - 1), end] : asked;
@@ -65,21 +42,21 @@ async function load(at: Setup): Promise<(task: Task) => Promise<number[] | null>
       .sort((a, b) => a.ids.length - b.ids.length);
     const scores = new Array<number>(passages.length);
     for (let i = 0; i < inputs.length; i += BATCH) {
-      if (Date.now() > until) return null;
+      if ((yield* Clock.currentTimeMillis) > until) return null;
       const batch = inputs.slice(i, i + BATCH);
       const width = batch.at(-1)!.ids.length;
       const ids = new BigInt64Array(batch.length * width);
       const mask = new BigInt64Array(batch.length * width);
       batch.forEach((x, row) => x.ids.forEach((id, column) => { ids[row * width + column] = BigInt(id); mask[row * width + column] = 1n; }));
       const shape = [batch.length, width];
-      const { last_hidden_state: hidden } = await session.run({ input_ids: new ort.Tensor('int64', ids, shape), attention_mask: new ort.Tensor('int64', mask, shape) });
-      if (!hidden) throw new Error('the model gave no output');
+      const { last_hidden_state: hidden } = yield* attempt(() => session.run({ input_ids: new ort.Tensor('int64', ids, shape), attention_mask: new ort.Tensor('int64', mask, shape) }));
+      if (!hidden) return yield* new NotRead({ kind: 'Error', message: 'the model gave no output' });
       // The first token of each passage stands for the whole of it.
       batch.forEach((x, row) => { scores[x.index] = head(hidden.data.subarray(row * width * head.size, (row * width + 1) * head.size)); });
     }
     return scores;
-  };
-}
+  });
+});
 
 /** The last layers, which the exported network leaves out: dense, GELU, normalise, and down to one number. */
 function headOf(weights: Record<string, Float32Array>): { (first: Float32Array): number; size: number } {
@@ -113,3 +90,28 @@ function tensors(file: Buffer, prefix: string): Record<string, Float32Array> {
   return Object.fromEntries(Object.entries(header).flatMap(([name, { data_offsets: at }]) => (
     at ? [[`${prefix}${name}`, new Float32Array(new Uint8Array(file.subarray(start + at[0], start + at[1])).buffer)]] : [])));
 }
+
+const program = Effect.gen(function* () {
+  const score = yield* load(JSON.parse(process.argv[2]!) as Setup);
+  // The first full batch is slow, as a graphics chip has to be prepared for it. Better now than when someone waits.
+  yield* score({ id: 0, question: 'ready?', passages: Array.from({ length: BATCH }, () => 'word '.repeat(MAX_TOKENS)), until: Infinity });
+  const tasks = yield* Queue.unbounded<Task>();
+  process.on('message', (task: Task) => { Queue.offerUnsafe(tasks, task); });
+  process.send!('ready');
+  reading = true;
+  return yield* Effect.forever(Effect.flatMap(Queue.take(tasks), (task) => Effect.map(score(task), (scores) => process.send!({ id: task.id, scores } satisfies Answer))));
+});
+
+/** Once it reads, what went wrong may quote what it was reading, and this goes to the log. */
+let reading = false;
+process.on('disconnect', () => process.exit());
+// Ctrl-C reaches both. This one ends with the server.
+process.on('SIGINT', () => {});
+// The server starts another one. A graphics chip that was lost, for example, does not come back in this process.
+const end = (e: unknown): never => {
+  const kind = e instanceof NotRead ? e.kind : e instanceof Error ? e.name : 'Error';
+  process.stderr.write(`reranker: ${reading ? kind : e instanceof Error ? e.message : String(e)}\n`);
+  return process.exit(1);
+};
+process.on('uncaughtException', end);
+Effect.runCallback(program, { onExit: (exit) => (Exit.isFailure(exit) ? end(Cause.squash(exit.cause)) : undefined) });

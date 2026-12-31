@@ -3,20 +3,27 @@ import { fileURLToPath } from 'node:url';
 import { AccessError, justMe, type People } from '@agent-access/client';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { MemoryClient, signIn } from '../src/client/index.js';
-import { UnusableAnswer } from '../src/core/models.js';
+import { UnusableAnswer } from '../src/core/problem.js';
 import { SCOPES } from '../src/server/callers.js';
-import { createApp } from '../src/server/http.js';
+import { createApp } from '../src/runtime.js';
 import { fact, openTest, origin, scripted } from './helpers.js';
 
 type Taken = { organization: string; person: string | null; credits: number; settled?: number };
 const taken: Taken[] = [];
 let refuse: Error | undefined;
+/** What goes wrong each time that credits are taken. */
+let lost: Error[] = [];
 const credits: People['credits'] = {
   reserve: async ({ organization, person, credits: most }) => {
     if (refuse) throw refuse;
     return { id: String(taken.push({ organization, person, credits: most }) - 1), available: null };
   },
-  settle: async ({ id, credits: came }) => { taken[Number(id)]!.settled = came; return { available: null }; },
+  settle: async ({ id, credits: came }) => {
+    const wrong = lost.shift();
+    if (wrong) throw wrong;
+    taken[Number(id)]!.settled = came;
+    return { available: null };
+  },
 };
 
 let model = scripted();
@@ -27,7 +34,7 @@ beforeAll(async () => {
   t = await openTest({ credits, distiller: { name: 'small-model', complete: (x) => model.complete(x) } });
   app = await createApp({ service: t.service, people: t.people, origin, webDir });
 });
-afterEach(() => { t.pretend.away = false; refuse = undefined; taken.length = 0; });
+afterEach(() => { t.pretend.away = false; refuse = undefined; lost = []; taken.length = 0; });
 afterAll(() => t.close());
 
 const via = (to: typeof app) => ((url: string, init?: RequestInit) => Promise.resolve(to.request(url, init))) as typeof fetch;
@@ -138,7 +145,7 @@ describe('credits', () => {
     const p = await t.person('Olive', studio);
     const { memory } = await (await p.at(studio)).connect('codex');
     await memory.ingest([turn(1, 'the lynx deal')]);
-    model = scripted(new UnusableAnswer('cut off', { inputTokens: 200, outputTokens: 0 }), { facts: [] });
+    model = scripted(new UnusableAnswer({ ours: 'cut off', inputTokens: 200, outputTokens: 0 }), { facts: [] });
     await memory.ingest([turn(2, 'the other deal')]);
     await as(p, studio).consolidate();
     // The scripted model says 1000 tokens in and 100 out for an answer: 100 and 500 credits for a million.
@@ -155,6 +162,26 @@ describe('credits', () => {
     await expect(as(p, studio).consolidate()).rejects.toMatchObject({ status: 409, message: expect.stringContaining('0 credits left') });
     expect(model.prompts).toEqual([]);
     expect(await as(p, studio).stats()).toMatchObject({ pending: 1, llm: { lastError: expect.stringContaining('0 credits left') } });
+  });
+
+  it.each([
+    ['Agent Access is away', () => new AccessError('upstream', 'Agent Access does not answer.')],
+    ['a program with credits of its own fails in its own way', () => new TypeError('fetch failed')],
+  ])('that cannot be taken cost nobody the answer: %s', async (_, wrong) => {
+    const studio = t.pretend.organization('Studio');
+    const p = await t.person('Olive', studio);
+    const { memory } = await (await p.at(studio)).connect('codex');
+    for (const [n, times] of [1, 2].entries()) {
+      await memory.ingest([turn(n, `the lynx deal ${n}`)]);
+      model = scripted({ facts: [] });
+      lost = Array.from({ length: times }, wrong);
+      expect(await as(p, studio).consolidate()).toEqual({ events: 1, facts: 0 });
+      expect(model.prompts).toHaveLength(1);
+      expect(lost).toEqual([]);
+    }
+    // Asked twice: the first time it came in the end, the second time never.
+    expect(taken.map((x) => x.settled)).toEqual([0.15, undefined]);
+    expect(await as(p, studio).stats()).toMatchObject({ pending: 0, llm: { monthInputTokens: 2000, lastError: null } });
   });
 
   it('are not asked for in what belongs to no organization', async () => {

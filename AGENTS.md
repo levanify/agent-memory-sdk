@@ -9,7 +9,7 @@ pnpm bench --against v0.8.0   # is all the evidence in what one recall returns? 
 RANDOM_TIMES=30 pnpm vitest run tests/random.test.ts --test-timeout=500000   # more random cases, as CI does at night
 ```
 
-You need the Node version in `.node-version`, and Chrome for `tests/panel.test.ts`, or another browser named in `CHROMIUM`. Tests
+You need the Node version in `.node-version`, and Chrome for `tests/panel.test.ts` and `tests/dashboard.test.ts`, or another browser named in `CHROMIUM`. Tests
 use an embedded Postgres. `TEST_DATABASE_URL=postgres://...` runs them on a server, with a login that only owns its database and
 behind a pooler in transaction mode (`tests/pooler.ts`), as the hosted service does. No test calls a real model.
 
@@ -17,6 +17,67 @@ behind a pooler in transaction mode (`tests/pooler.ts`), as the hosted service d
 or option without a present need.
 
 ## Where things go
+
+<!-- map: made from standard.json by `node scripts/standard.mjs --write` -->
+
+| Path | Kind | Holds |
+| --- | --- | --- |
+| `src/types.ts` | data | what can be sent and what comes back, and its limits |
+| `src/errors.ts` | data | why something is refused |
+| `src/version.ts` | data | the version |
+| `src/turns.ts` | rules | what one turn is, for hooks and importers alike |
+| `src/input.ts` | rules | reads what was sent, and says which field is wrong |
+| `src/settings.ts` | settings | every setting of the server |
+| `src/core/schema.ts` | data | the steps that make the database |
+| `src/core/records.ts` | rules | rows as records |
+| `src/core/access.ts` | rules | who sees which row |
+| `src/core/text.ts` | rules | words, secrets and lengths in a text |
+| `src/core/when.ts` | rules | times in a text |
+| `src/core/lock-file.ts` | services | who has an embedded database open, for the server and the command line |
+| `src/core/` | services | what a memory keeps, finds, distils, forgets and erases |
+| `src/core/cross-encoder-process.ts` | start | the process of its own that reads the best results again |
+| `src/server/index.ts` | index | what a program imports to run memory inside itself |
+| `src/server/main.ts` | start | the server |
+| `src/server/who-decides.ts` | data | the settings that say who people are |
+| `src/server/callers.ts` | services | who is calling, and which memory they get |
+| `src/server/doing.ts` | services | tells Agent Access what an agent did |
+| `src/server/lanes.ts` | services | one line for each person |
+| `src/server/api.ts` | actions | every address under /v1, and which call of a memory answers it |
+| `src/server/tools.ts` | actions | the three tools of an agent |
+| `src/server/` | edge | the addresses, and the pages |
+| `src/runtime.ts` | runtime | the server inside another program, with promises |
+| `src/effect.ts` | index | the same for a program with Effect |
+| `src/client/` | client | the library for other programs, and what the hooks use |
+| `src/adapters/` | client | the programs that memory connects to: their settings files and hooks |
+| `src/adapters/hook.ts` | start | the program that a host starts at every prompt |
+| `src/importers/` | client | histories of other programs |
+| `src/cli/` | client | the server on this computer: its files, start and stop |
+| `src/cli/local.ts` | start | starts and stops the server on this computer |
+| `src/cli.ts` | start | the command line |
+| `web/` | pages | the dashboard and the panel beside a chat |
+| `web/dev/` | script | a server that pretends, for working on the page |
+| `evals/` | script | how well memory finds what matters |
+| `models/` | script | makes the table of words that came with the package |
+| `scripts/` | script | the shared standard and the benchmark |
+| `tests/` | tests | the tests |
+
+| Kind | What it is | May import |
+| --- | --- | --- |
+| data | schemas, IDs and errors | data |
+| rules | product logic and calculations, as plain functions | rules, data |
+| settings | what the program is told from outside, read once with Config | settings, data |
+| services | rights, transactions, jobs and calls to other systems | services, rules, data, settings |
+| start | starts the program and puts all services together | everything |
+| index | what a package shows to others: only export lines | what it shows |
+| actions | one definition for each thing that an agent or a program can do | actions, services, rules, data |
+| edge | MCP, HTTP and commands: takes a call and gives it to an action | edge, actions, data, settings, views, client |
+| runtime | the one bridge between promises and Effect, and the public functions with promises | everything |
+| client | what other programs import to call the product | client, rules, data |
+| pages | what runs in a browser | pages, client, rules, data |
+| script | tools for the people and agents who work here | everything |
+| tests | tests, and what only they use | everything |
+
+<!-- /map -->
 
 | To change | Start in |
 | --- | --- |
@@ -27,12 +88,13 @@ or option without a present need.
 | How turns become facts | `src/core/distill.ts` |
 | What was erased or forgotten, and what muting undoes | `src/core/gone.ts` and `src/core/muting.ts` |
 | A table, column or index | a new entry at the end of `MIGRATIONS` in `src/core/schema.ts` |
-| What an agent reads of a tool | `src/server/mcp.ts` |
+| What an agent reads of a tool | `src/server/tools.ts` |
 | What Agent Access is told of what agents do | `src/server/doing.ts` |
-| The panel beside a chat | `web/panel.js` |
-| The dashboard | `web/js/` |
-| An address of the API | `src/server/http.ts`, `MemoryClient` in `src/client/index.ts`, `docs/http-api.md` |
-| A setting | `settingsFromEnv` in `src/server/main.ts`, `docs/self-hosting.md`, and `SETTINGS` in `src/cli/local.ts` unless it is a secret or only for servers, or a restart loses it |
+| The panel beside a chat | `web/panel.ts` |
+| What the dashboard does | `update()` in `web/js/update.ts`, from the model and the messages in `model.ts` |
+| How the dashboard looks | `web/js/pages/`, which give back markup from `h()`. `node web/dev/mock-server.mjs` shows it with sample data |
+| An address of the API | `src/server/api.ts`, `MemoryClient` in `src/client/index.ts`, `docs/http-api.md` |
+| A setting | `src/settings.ts`, `docs/self-hosting.md`, and `SETTINGS` in `src/cli/local.ts` unless it is a secret or only for servers, or a restart loses it |
 | A platform with hooks | `src/adapters/hosts/<id>.ts`, then `HOST_IDS` in `hosts/types.ts` and `hosts/index.ts`. The compiler and tests name the rest. Add it to the table in the README too, link the vendor's documentation, and say what you have seen running |
 | Reading another program's history | `src/importers/<name>.ts` and `index.ts`, the most specific one first. Count what you leave out with `skip()` |
 | What goes to the log or to a person when something breaks | `src/core/problem.ts` |
@@ -59,8 +121,12 @@ or option without a present need.
 
 These need judgment:
 
+- `src/cli.ts`, `src/cli/`, `src/adapters/` and `src/client/` stay plain Node code without Effect: they start at every prompt of an
+  agent, and loading Effect would cost too much there. Look at what a file or an answer holds as `unknown`, never with a cast.
 - Trust comes from the channel, never from what a text says.
-- Work in the background acts for somebody only after asking again who they are. `DistillWorker` shows how.
+- Work in the background acts for somebody only after asking again who they are. `distil()` in `src/core/distill.ts` shows how.
+- The row in `distilling` is the stored job of a person: lease, tries and last error. Do not add the job queue of the database package:
+  it keeps the ID of a person for 30 days after their memory was erased.
 - An error made of somebody else's words is a `Problem`: our words for the log, theirs for the person only.
 - Name a test in the catalogue only if it fails when the entry breaks. Break it once to find out.
 - `connect`, `start`, `import` and `evals/answers.ts` change the home folder. Set `HOME` and `AGENT_MEMORY_HOME` to a temporary

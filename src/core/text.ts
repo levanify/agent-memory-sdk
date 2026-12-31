@@ -173,3 +173,5 @@ export const hashText = (...parts: string[]): string => createHash('sha256').upd
 export const factText = (text: string): string => oneLine(clean(text, MAX_FACT_CHARS));
 /** By which the same fact is recognised. Always of the kept words, or one that held a secret would not be. */
 export const factHash = (text: string): string => hashText(factText(text));
+
+export const dateAt = (ms: number): Date => new Date(ms);

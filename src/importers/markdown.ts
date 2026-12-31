@@ -11,27 +11,19 @@
 import { createReadStream } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import { basename, dirname, relative } from 'node:path';
-import type { Readable } from 'node:stream';
+import { Effect, Stream } from 'effect';
 import { MAX_FACT_CHARS, type FactInput, type FactKind } from '../types.js';
-import { batches, isDir, newStats, projectOf, reason, skip, toDate, walk, type Importer, type ImportStats, type Item } from './common.js';
+import { attempt, batches, bytes, newStats, type NotReadable, oneOf, projectOf, skip, toDate, walk, type Importer, type ImportStats, type Item } from './common.js';
 
 const MAX_FILE = 5 * 1024 * 1024;
 
-export async function readSmall(open: () => Readable | Promise<Readable>, stats: ImportStats): Promise<string> {
-  const parts: Buffer[] = [];
+/** The text of a small file. What cannot be read is counted, and is empty. */
+export const readSmall = (content: Stream.Stream<Buffer, NotReadable>, stats: ImportStats) => Effect.suspend(() => {
   let size = 0;
-  try {
-    for await (const chunk of await open() as AsyncIterable<Buffer>) {
-      size += chunk.length;
-      if (size > MAX_FILE) { skip(stats, 'memory file too large'); return ''; }
-      parts.push(chunk);
-    }
-  } catch (e) {
-    skip(stats, `unreadable file (${reason(e)})`);
-    return '';
-  }
-  return Buffer.concat(parts).toString('utf8');
-}
+  return content.pipe(Stream.takeWhile((chunk) => (size += chunk.length) <= MAX_FILE), Stream.runCollect,
+    Effect.map((parts) => (size <= MAX_FILE ? Buffer.concat(parts).toString('utf8') : skip(stats, 'memory file too large') ?? '')),
+    Effect.catchTag('NotReadable', ({ why }) => Effect.sync(() => skip(stats, `unreadable file (${why})`) ?? '')));
+});
 
 const KIND_OF_TYPE: Record<string, FactKind> = { user: 'profile', feedback: 'preference', project: 'project', reference: 'note' };
 
@@ -173,37 +165,30 @@ export function factsIn(source: string, file: MemoryFile, stats: ImportStats): F
 
 const isText = (path: string): boolean => /\.(?:md|markdown|txt)$/i.test(path);
 
-async function* readAll(path: string, project: string | undefined, stats: ImportStats): AsyncGenerator<Item> {
-  const files: string[] = [];
-  for await (const file of walk(path, stats)) if (isText(file)) files.push(file);
+const readAll = (path: string, project: string | undefined, stats: ImportStats) => Stream.unwrap(Effect.gen(function* () {
+  const files = yield* walk(path, stats).pipe(Stream.filter(isText), Stream.runCollect);
   // Beside its memories Codex keeps the raw notes they were made from, and skills.
   const codexFolders = files.filter((f) => basename(f) === 'memory_summary.md').map((f) => dirname(f));
   const isWorkingFile = (file: string): boolean => codexFolders.some((folder) =>
     /^(?:raw_memories\.md$|phase2_workspace_diff\.md$|rollout_summaries[\\/]|skills[\\/])/.test(relative(folder, file)));
 
   const seen = new Set<string>();
-  for (const file of files) {
-    if (isWorkingFile(file)) { skip(stats, 'Codex working file'); continue; }
+  return Stream.fromIterable(files).pipe(Stream.mapEffect(Effect.fnUntraced(function* (file) {
+    if (isWorkingFile(file)) { skip(stats, 'Codex working file'); return []; }
     stats.files++;
-    const text = await readSmall(() => createReadStream(file), stats);
-    const modified = (await stat(file)).mtime;
-    for (const fact of factsIn(text, { name: basename(file), modified, ...(project && { project }) }, stats)) {
+    const text = yield* readSmall(bytes(() => createReadStream(file)), stats);
+    const { mtime: modified } = yield* attempt(() => stat(file));
+    return factsIn(text, { name: basename(file), modified, ...(project && { project }) }, stats).filter((fact) => {
       const key = `${fact.project ?? ''}\n${fact.text.toLowerCase()}`;
-      if (seen.has(key)) { skip(stats, 'repeated fact'); continue; }
+      if (seen.has(key)) { skip(stats, 'repeated fact'); return false; }
       seen.add(key);
-      yield { fact };
-    }
-  }
-}
+      return true;
+    });
+  }), { concurrency: 1 }), Stream.flatMap(Stream.fromIterable), Stream.map((fact): Item => ({ fact })));
+}));
 
 export const markdown: Importer = {
   describe: 'Markdown memories (Claude Code or Codex memory folder, or a pasted list)',
-  detect: async (path) => {
-    try {
-      if (!(await isDir(path))) return isText(path);
-      for await (const file of walk(path, newStats())) if (isText(file)) return true;
-    } catch { /* no such path */ }
-    return false;
-  },
-  read: (path, { stats = newStats(), project } = {}) => batches(readAll(path, project, stats), stats),
+  detect: (path) => walk(path, newStats()).pipe(oneOf(Infinity, isText)),
+  read: (path, { stats = newStats(), project } = {}) => readAll(path, project, stats).pipe(batches(stats)),
 };

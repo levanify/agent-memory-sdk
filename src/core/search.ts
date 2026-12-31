@@ -7,13 +7,13 @@
  * The steps: find candidates, rank them, reread the best with a reranker if there is one, choose, show.
  * No database connection is held while a model works.
  */
-import type { z } from 'zod';
 import { TRUST, trustName, type RecallItem, type RecallQuery as RecallSchema } from '../types.js';
 import { visible, type View } from './access.js';
 import { findCandidates, type Asked, type Candidate, type Found } from './candidates.js';
-import type { Sql } from './db.js';
-import { floorOf } from './meaning.js';
-import type { Embedder, Reranker } from './models.js';
+import { Clock, DateTime, Effect, Option } from 'effect';
+import { asUser, query } from './db.js';
+import type { Embeds, Rereads } from './models.js';
+import { MODEL_FAILURES, type ModelFailure } from './problem.js';
 import { EVENT_COLUMNS, type EventRow } from './records.js';
 import { day, estimateTokens, oneLine, snippet, words } from './text.js';
 import { days } from './when.js';
@@ -54,54 +54,48 @@ const READ_BEFORE = 300;
 const READ_USER = 1500;
 const READ_AGENT = 700;
 
-type Query = z.output<typeof RecallSchema>;
-interface Args {
-  query: Query; userId: string; view: View;
-  embedder: Embedder; reranker: Reranker | null;
-  run<T>(work: (sql: Sql) => Promise<T>): Promise<T>;
-}
+type Query = typeof RecallSchema.Type;
+/** What a search asks. `floor` is how alike the embedder finds things that have nothing in common. */
+export interface Models { readonly embedder: Embeds; readonly floor: Effect.Effect<number, ModelFailure>; readonly reranker: Rereads | null }
+interface Args { query: Query; userId: string; view: View; models: Models }
 interface Ranked { c: Candidate; /** Of words and meaning alone. */ match: number; score: number }
 
 /** What was found, and the ids of all that is shown in it: with a fact also the one it replaced. */
 export interface Shown { items: RecallItem[]; ids: string[] }
 
-export async function search({ query: q, userId, view, embedder, reranker, run }: Args): Promise<Shown> {
-  const { asked, floor } = await understand(q, embedder);
-  if (!asked.words.length && !asked.vector && !asked.when) return { items: [], ids: [] };
+const nothing = (): Shown => ({ items: [], ids: [] });
+export const search = Effect.fnUntraced(function* ({ query: q, userId, view, models: { embedder, floor: lowest, reranker } }: Args) {
+  const run = asUser(userId);
+  const { asked, floor } = yield* understand(q, embedder, lowest);
+  if (!asked.words.length && !asked.vector && !asked.when) return nothing();
 
-  const found = await run((sql) => findCandidates(sql, userId, view, asked));
-  let ranked = rank(found, asked, floor, q);
-  if (q.mode === 'search' && reranker?.ready && ranked.length > 1) ranked = await reread(ranked, q.query, reranker, (ids) => run((sql) => passages(sql, userId, view, ids)));
+  const found = yield* run(findCandidates(userId, view, asked));
+  let ranked = rank(found, asked, floor, q, yield* Clock.currentTimeMillis);
+  if (q.mode === 'search' && reranker?.isReady() && ranked.length > 1) ranked = yield* reread(ranked, q.query, reranker, userId, view);
   const chosen = choose(ranked, q);
-  return chosen.length ? run((sql) => show(sql, userId, view, chosen, found.weight, q)) : { items: [], ids: [] };
-}
+  return chosen.length ? yield* run(show(userId, view, chosen, found.weight, q)) : nothing();
+});
 
-async function understand(q: Query, embedder: Embedder): Promise<{ asked: Asked; floor: number }> {
+const understand = Effect.fnUntraced(function* (q: Query, embedder: Embeds, lowest: Models['floor']) {
   const all = words(q.query, 4000);
-  const [values, floor] = await inTime(Promise.all([embedder.embed([q.query.slice(0, 6000)]).then((v) => v[0] ?? null), floorOf(embedder)]), [null, 0]);
+  const [values, floor] = yield* Effect.all([Effect.map(embedder.embed([q.query.slice(0, 6000)]), (v) => v[0] ?? null), lowest], { concurrency: 2 }).pipe(
+    // Whatever is wrong with the model, words still find most.
+    Effect.timeoutOption(PATIENCE_MS), Effect.catchTag(MODEL_FAILURES, () => Effect.succeedNone), Effect.map(Option.getOrElse(() => [null, 0] as const)));
   return {
     floor,
     asked: {
       // A long prompt says what it is about at its start and asks at its end.
       words: all.length > MAX_ASKED ? [...all.slice(0, MAX_ASKED * 2 / 3), ...all.slice(-MAX_ASKED / 3)] : all,
-      vector: values && { values, model: embedder.name }, when: days(q.query), session: q.session ?? null,
+      vector: values && { values, model: embedder.name }, when: days(q.query, yield* DateTime.nowAsDate), session: q.session ?? null,
     },
   };
-}
-
-/** Its result, or `otherwise` if it fails or is late. */
-async function inTime<T>(work: Promise<T>, otherwise: T): Promise<T> {
-  let timer: NodeJS.Timeout | undefined;
-  const late = new Promise<T>((resolve) => { timer = setTimeout(resolve, PATIENCE_MS, otherwise); });
-  try { return await Promise.race([work, late]); } catch { return otherwise; } finally { clearTimeout(timer); }
-}
+});
 
 /** Best first. In `auto` mode only what matches clearly, and nothing when that is a lot. */
-function rank({ rows, weight, asked: weightAsked, averageLength }: Found, { vector, when }: Asked, floor: number, q: Query): Ranked[] {
+function rank({ rows, weight, asked: weightAsked, averageLength }: Found, { vector, when }: Asked, floor: number, q: Query, now: number): Ranked[] {
   const excluded = new Set(q.exclude);
   /** What a record scores that is full of everything asked. */
   const full = (K1 + 1) * weightAsked || 1;
-  const now = Date.now();
   const ranked = rows.filter((c) => !excluded.has(c.id)).map((c): Ranked => {
     const byWords = c.words.reduce((sum, w, i) => {
       const tf = c.counts[i]!;
@@ -117,7 +111,7 @@ function rank({ rows, weight, asked: weightAsked, averageLength }: Found, { vect
 }
 
 /** The best records, in the order a reranker and our own score agree on, then what was not read for the sake of variety. Unchanged if it has no opinion. */
-async function reread(ranked: Ranked[], question: string, reranker: Reranker, read: (ids: string[]) => Promise<Map<string, string>>): Promise<Ranked[]> {
+const reread = Effect.fnUntraced(function* (ranked: Ranked[], question: string, reranker: Rereads, userId: string, view: View) {
   const perConversation = new Map<string, number>();
   const best: Ranked[] = [];
   const unread: Ranked[] = [];
@@ -131,9 +125,9 @@ async function reread(ranked: Ranked[], question: string, reranker: Reranker, re
     }
     best.push(r);
   }
-  const texts = await read(best.map((r) => r.c.id));
+  const texts = yield* asUser(userId)(passages(userId, view, best.map((r) => r.c.id)));
   const readable = best.filter((r) => texts.has(r.c.id));
-  const opinions = await reranker.score(question, readable.map((r) => texts.get(r.c.id)!));
+  const opinions = yield* reranker.score(question, readable.map((r) => texts.get(r.c.id)!));
   if (!opinions) return ranked;
   const reread = readable.map((r, i) => ({ ...r, score: 1 / (1 + Math.exp(-(opinions[i]! / RERANK_SPREAD + r.score))) }));
   // The other turns of a conversation were weaker than those read, so they get a share of the least of these.
@@ -145,24 +139,24 @@ async function reread(ranked: Ranked[], question: string, reranker: Reranker, re
   const others = unread.flatMap((r) => { const l = least.get(r.c.conversation!); return l ? [{ ...r, score: l.after * r.score / l.before }] : []; });
   const byScore = (a: Ranked, b: Ranked) => b.score - a.score;
   return [...reread.sort(byScore), ...others.sort(byScore)];
-}
+});
 
 const LONG_DAY = new Intl.DateTimeFormat('en-GB', { weekday: 'long', day: '2-digit', month: 'long', year: 'numeric', timeZone: 'UTC' });
 /** What a reranker reads of each record: for a turn also its date and what the user said just before, without which "yes, the second one" says nothing. */
-async function passages(sql: Sql, userId: string, view: View, ids: string[]): Promise<Map<string, string>> {
-  const { rows: turns } = await sql.query<{ id: string; at: Date; said: string; answered: string; before: string | null }>(
+const passages = Effect.fnUntraced(function* (userId: string, view: View, ids: string[]) {
+  const { rows: turns } = yield* query<{ id: string; at: Date; said: string; answered: string; before: string | null }>(
     `select e.id, e.at, left(e.user_text, ${READ_USER}) as said, left(e.assistant_text, ${READ_AGENT}) as answered, b.said as before
        from events e left join lateral (
          select left(p.user_text, ${READ_BEFORE}) as said from events p
           where p.user_id = e.user_id and p.platform = e.platform and p.session = e.session and (p.at, p.id) < (e.at, e.id) and ${visible('p', 3, 4)}
           order by p.at desc, p.id desc limit 1) b on true
       where e.user_id = $1 and e.id = any($2::text[])`, [userId, ids, view.spaces, view.muted]);
-  const { rows: facts } = await sql.query<{ id: string; text: string }>('select f.id, f.text from facts f where f.user_id = $1 and f.id = any($2::text[])', [userId, ids]);
+  const { rows: facts } = yield* query<{ id: string; text: string }>('select f.id, f.text from facts f where f.user_id = $1 and f.id = any($2::text[])', [userId, ids]);
   return new Map([
     ...turns.map((t) => [t.id, `Conversation on ${LONG_DAY.format(t.at).replace(',', '')}\n${t.before ? `Before: ${t.before}\n` : ''}User: ${t.said}\nAssistant: ${t.answered}`] as const),
     ...facts.map((f) => [f.id, f.text] as const),
   ]);
-}
+});
 
 function choose(ranked: Ranked[], q: Query): Ranked[] {
   const best = ranked[0]?.score ?? 0;
@@ -179,10 +173,10 @@ function choose(ranked: Ranked[], q: Query): Ranked[] {
 }
 
 /** The chosen records as an agent sees them, as many as fit the budget. One erased since it was found is left out. */
-async function show(sql: Sql, userId: string, view: View, chosen: Ranked[], weight: Map<string, number>, q: Query): Promise<Shown> {
+const show = Effect.fnUntraced(function* (userId: string, view: View, chosen: Ranked[], weight: Map<string, number>, q: Query) {
   const found = chosen.map((x) => x.c.id);
-  const events = new Map((await sql.query<EventRow>(`select ${EVENT_COLUMNS} from events e where e.user_id = $1 and e.id = any($2::text[])`, [userId, found])).rows.map((r) => [r.id, r]));
-  const facts = new Map((await sql.query<{ id: string; text: string; space: string; platform: string; was_id: string | null; was: string | null; was_until: Date | null }>(
+  const events = new Map((yield* query<EventRow>(`select ${EVENT_COLUMNS} from events e where e.user_id = $1 and e.id = any($2::text[])`, [userId, found])).rows.map((r) => [r.id, r]));
+  const facts = new Map((yield* query<{ id: string; text: string; space: string; platform: string; was_id: string | null; was: string | null; was_until: Date | null }>(
     `select f.id, f.text, f.space, f.platform, o.id as was_id, o.text as was, o.until as was_until from facts f
        left join lateral (select id, text, until from facts p where p.user_id = f.user_id and p.replaced_by = f.id and p.status = 'superseded' and ${visible('p', 3, 4)} order by p.until desc limit 1) o on true
       where f.user_id = $1 and f.id = any($2::text[])`, [userId, found, view.spaces, view.muted])).rows.map((r) => [r.id, r]));
@@ -205,16 +199,16 @@ async function show(sql: Sql, userId: string, view: View, chosen: Ranked[], weig
     if (c.conversation !== null && !first.has(c.conversation)) first.set(c.conversation, out.at(-1)!);
     if (left <= 0) break;
   }
-  if (q.mode === 'search' && first.size && left > 0) ids.push(...await addAround(sql, userId, view, [...first.values()], [...ids, ...q.exclude], weight, left));
+  if (q.mode === 'search' && first.size && left > 0) ids.push(...yield* addAround(userId, view, [...first.values()], [...ids, ...q.exclude], weight, left));
   return { items: out, ids };
-}
+});
 
 /**
  * The answer is often spread over a conversation of which only one turn matched. What the user said is short
  * and holds most of it, so it is worth more than whole replies. Best conversation first. Returns the ids used.
  */
-async function addAround(sql: Sql, userId: string, view: View, items: RecallItem[], shown: string[], weight: Map<string, number>, tokens: number): Promise<string[]> {
-  const { rows } = await sql.query<{ beside: string; id: string; said: string }>(
+const addAround = Effect.fnUntraced(function* (userId: string, view: View, items: RecallItem[], shown: string[], weight: Map<string, number>, tokens: number) {
+  const { rows } = yield* query<{ beside: string; id: string; said: string }>(
     `select e.id as beside, n.id, n.user_text as said from events e cross join lateral (
        select p.id, p.at, p.user_text from events p
         where p.user_id = e.user_id and p.platform = e.platform and p.session = e.session and p.user_text <> '' and p.trust > ${TRUST.external} and p.id <> all($5::text[]) and ${visible('p', 3, 4)}
@@ -235,7 +229,7 @@ async function addAround(sql: Sql, userId: string, view: View, items: RecallItem
     }
   }
   return used;
-}
+});
 
 /** The user's own words come first and nearly whole, because that is where they say what is true of them. */
 function shownTurn(e: EventRow, weight: Map<string, number>, room: number): string {
