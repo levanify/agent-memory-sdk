@@ -25,9 +25,14 @@ export interface Db {
 
 interface Driver { query: Sql['query']; exec(sql: string): Promise<void>; tx<T>(run: (sql: Sql & { exec(sql: string): Promise<void> }) => Promise<T>): Promise<T>; close(): Promise<void> }
 
-/** `start` is a copy of an embedded database to begin with. Making a new one takes ten times as long. */
-export async function openDb(url: string, start?: Blob): Promise<Db> {
-  const driver = /^postgres(ql)?:\/\//.test(url) ? await server(url) : await embedded(url, start);
+export interface DbOptions {
+  /** A copy of an embedded database to begin with. Making a new one takes ten times as long. */
+  start?: Blob | undefined;
+  /** Most connections to a server at once. */
+  pool?: number | undefined;
+}
+export async function openDb(url: string, { start, pool = 5 }: DbOptions = {}): Promise<Db> {
+  const driver = /^postgres(ql)?:\/\//.test(url) ? await server(url, pool) : await embedded(url, start);
   await migrate(driver);
   return {
     admin: driver,
@@ -57,9 +62,9 @@ async function migrate(driver: Driver): Promise<void> {
   });
 }
 
-async function server(url: string): Promise<Driver> {
+async function server(url: string, max: number): Promise<Driver> {
   const { default: pg } = await import('pg');
-  const pool = new pg.Pool({ connectionString: url, max: Number(process.env.AGENT_MEMORY_DB_POOL ?? 10) });
+  const pool = new pg.Pool({ connectionString: url, max });
   // An idle connection dropped by the server must not take the process down; the pool replaces it.
   pool.on('error', () => {});
   // The same for one in use: its query fails, and that is where the error is handled.

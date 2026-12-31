@@ -43,7 +43,7 @@ it('the server logs nothing that others wrote', () => {
 
 it('settings are read in few places', () => {
   expect(having('src/', /process\.env/), 'Add the setting to settingsFromEnv() in src/server/main.ts and pass it in.')
-    .toEqual(['src/adapters/connect.ts', 'src/adapters/hook.ts', 'src/cli.ts', 'src/core/cross-encoder.ts', 'src/core/db.ts', 'src/core/models.ts']);
+    .toEqual(['src/adapters/connect.ts', 'src/adapters/hook.ts', 'src/cli.ts', 'src/core/cross-encoder.ts', 'src/core/models.ts']);
 });
 
 it('the dashboard never turns text into markup', () => {

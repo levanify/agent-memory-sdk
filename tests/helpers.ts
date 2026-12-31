@@ -1,16 +1,15 @@
-import { randomBytes } from 'node:crypto';
 import { openAsBlob } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import type { People } from '@agent-access/client';
 import { pretendPeople, type Pretend } from '@agent-access/client/testing';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
-import pg from 'pg';
 import { openDb, type Db } from '../src/core/db.js';
 import type { Distiller, Embedder } from '../src/core/models.js';
 import { Service, type ServiceOptions } from '../src/core/service.js';
 import { callers, SCOPES } from '../src/server/callers.js';
 import { createApp } from '../src/server/http.js';
 import type { Scope } from '../src/types.js';
+import { hostedDatabase } from './pooler.js';
 import { TEMPLATE } from './template.js';
 
 export const origin = 'http://localhost:7490';
@@ -29,18 +28,13 @@ function peopleOf(pretend: Pretend, credits: People['credits']): People {
   };
 }
 
-/** Runs on embedded Postgres, or on a real server when TEST_DATABASE_URL is set. Each call gets a database of its own. */
+/** Runs on embedded Postgres, or on a real server when TEST_DATABASE_URL is set, as the hosted service uses one. Each call gets a database of its own. */
 export async function openTest({ credits = null, ...options }: Partial<ServiceOptions> & { credits?: People['credits'] } = {}) {
   const url = process.env.TEST_DATABASE_URL;
   let database: string | Db;
   let drop = async () => {};
-  if (url) {
-    const name = `test_${randomBytes(6).toString('hex')}`;
-    const admin = async (sql: string) => { const c = new pg.Client(url); await c.connect(); await c.query(sql).finally(() => c.end()); };
-    await admin(`create database ${name}`);
-    database = Object.assign(new URL(url), { pathname: `/${name}` }).href;
-    drop = () => admin(`drop database ${name} with (force)`);
-  } else database = await openDb('memory:', await openAsBlob(TEMPLATE));
+  if (url) ({ url: database, close: drop } = await hostedDatabase(url));
+  else database = await openDb('memory:', { start: await openAsBlob(TEMPLATE) });
   /** Who there is: change it here, and the service sees it. */
   const pretend = pretendPeople({ origin, resource: `${origin}/mcp`, scopes: SCOPES });
   const people = peopleOf(pretend, credits);
