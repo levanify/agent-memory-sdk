@@ -51,8 +51,16 @@ jobs:
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: { node-version-file: .node-version, cache: pnpm }
-      - run: pnpm install --frozen-lockfile --ignore-scripts
-      - run: npm pack && npm install -g ./agent-memory-sdk-*.tgz
+      - run: scripts/pack.sh "$RUNNER_TEMP"
+      # Into an empty folder and for the whole computer: npm puts the packages inside at different places.
+      - working-directory: ${{ runner.temp }}
+        run: |
+          mkdir folder && cd folder && npm init -y > /dev/null
+          npm install ../agent-memory-sdk.tgz
+          npx agent-memory start
+          npx agent-memory stop
+          rm -r ~/.agent-memory
+      - run: npm install -g "$RUNNER_TEMP/agent-memory-sdk.tgz"
       - working-directory: ${{ runner.temp }}
         run: |
           agent-memory start
