@@ -9,14 +9,16 @@ import { readdirSync, readFileSync, renameSync, rmSync, statSync } from 'node:fs
 import { basename, join } from 'node:path';
 import type { EventInput } from '../types.js';
 import { type MemoryClient, MemoryHttpError } from '../client/index.js';
-import { connectionFor, memoryHome, writePrivate, type Env } from './home.js';
+import { connectionFor, isObject, memoryHome, writePrivate, type Env } from './home.js';
 
 const MAX_WAITING = 200;
 const PER_RUN = 20;
 
 const dir = (env: Env) => join(memoryHome(env), 'spool');
 const read = (file: string): string | undefined => { try { return readFileSync(file, 'utf8'); } catch { return undefined; } };
-const parse = (text: string): EventInput | undefined => { try { return JSON.parse(text) as EventInput; } catch { return undefined; } };
+/** The server checks what is in it, and refuses what it cannot take. */
+const isEvent = (value: unknown): value is EventInput => isObject(value);
+const parse = (text: string): EventInput | undefined => { try { const value: unknown = JSON.parse(text); return isEvent(value) ? value : undefined; } catch { return undefined; } };
 const age = (file: string) => statSync(file, { throwIfNoEntry: false })?.mtimeMs ?? 0;
 
 /** Oldest first. `whose` begins the name: a platform, or a platform and a memory. */

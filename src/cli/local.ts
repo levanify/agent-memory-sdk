@@ -3,7 +3,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { closeSync, mkdirSync, openSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { configFile, memoryHome, readConfig as readConfigFile, saveConfig as saveConfigFile, type Config, type Env } from '../adapters/home.js';
+import { configFile, isObject, memoryHome, readConfig as readConfigFile, saveConfig as saveConfigFile, type Config, type Env } from '../adapters/home.js';
 import { alive, holderOf, lockFile } from '../core/lock-file.js';
 import { WHO_DECIDES } from '../server/who-decides.js';
 
@@ -51,7 +51,8 @@ const urlOf = (port: number) => `http://127.0.0.1:${port}`;
 export async function healthy(url: string, timeoutMs = 1500): Promise<boolean> {
   try {
     const r = await fetch(`${url}/healthz`, { signal: AbortSignal.timeout(timeoutMs) });
-    return r.ok && typeof (await r.json() as { version?: unknown }).version === 'string';
+    const answer: unknown = await r.json();
+    return r.ok && isObject(answer) && typeof answer['version'] === 'string';
   } catch { return false; }
 }
 

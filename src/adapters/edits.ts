@@ -4,7 +4,7 @@
  */
 import { copyFileSync, existsSync, readFileSync, realpathSync, rmdirSync, rmSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { readJson, writePrivate } from './home.js';
+import { isObject, readJson, writePrivate } from './home.js';
 
 type Json = Record<string, unknown>;
 
@@ -193,5 +193,4 @@ function walk(file: string, root: Json, path: string[], create: boolean): Json[]
   return found;
 }
 
-const isObject = (value: unknown): value is Json => typeof value === 'object' && value !== null && !Array.isArray(value);
 const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
