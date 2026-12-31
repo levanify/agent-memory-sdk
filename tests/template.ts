@@ -6,7 +6,9 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { PGlite } from '@electric-sql/pglite';
 import { vector } from '@electric-sql/pglite-pgvector';
-import { openDb } from '../src/core/db.js';
+import { Database } from '@agent-kit/database/effect';
+import { Effect } from 'effect';
+import { databaseAt } from '../src/core/db.js';
 import { MIGRATIONS } from '../src/core/schema.js';
 
 const modules = fileURLToPath(new URL('../node_modules', import.meta.url));
@@ -19,7 +21,7 @@ export default async function setup(): Promise<void> {
   const folder = mkdtempSync(join(tmpdir(), 'am-template-'));
   try {
     const data = join(folder, 'data');
-    await (await openDb(data)).close();
+    await Effect.runPromise(Database.pipe(Effect.provide(databaseAt(data))));
     const db = await PGlite.create({ dataDir: data, extensions: { vector } });
     const copy = await db.dumpDataDir('none');
     await db.close();

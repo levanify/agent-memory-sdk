@@ -4,25 +4,37 @@
  * words, or only the kind of error and where it happened.
  */
 import { AccessError } from '@agent-access/client';
-import { MemoryError } from '../types.js';
+import { AccessRefused, AccessUnreachable } from '@agent-access/client/effect';
+import { Cause, Effect, Logger, Schema } from 'effect';
+import { Conflict, Forbidden, Invalid, NotFound, Unauthorized } from '../errors.js';
 
-export class Problem extends Error {
-  override name = 'Problem';
-  /** `theirs` is how somebody else put it, such as the provider of a model. Only the person reads that. */
-  constructor(readonly ours: string, theirs = '') { super(theirs ? `${ours}: ${theirs}` : ours); }
-}
+/** `theirs` is how somebody else put it, such as the provider of a model. Only the person reads that. */
+const words = { ours: Schema.String, theirs: Schema.optionalKey(Schema.String) };
+const both = ({ ours, theirs }: { ours: string; theirs?: string }): string => (theirs ? `${ours}: ${theirs}` : ours);
+
+export class Problem extends Schema.TaggedError<Problem>()('Problem', words) { override get message(): string { return both(this); } }
+/** The model answered, but not usefully: refused, cut off or not JSON. Asking again the same way will not help. It was paid for all the same. */
+export class UnusableAnswer extends Schema.TaggedError<UnusableAnswer>()('UnusableAnswer', { ...words, inputTokens: Schema.Finite, outputTokens: Schema.Finite }) { override get message(): string { return both(this); } }
+/** The provider refused this very input, for example because it is too long. */
+export class RejectedInput extends Schema.TaggedError<RejectedInput>()('RejectedInput', words) { override get message(): string { return both(this); } }
+
+/** How a model fails. */
+export type ModelFailure = Problem | UnusableAnswer | RejectedInput;
+const isOurs = (e: unknown): e is ModelFailure => e instanceof Problem || e instanceof UnusableAnswer || e instanceof RejectedInput;
+
 /** Whatever went wrong in something that others wrote. */
-export const failure = (what: string, e: unknown): Problem => (e instanceof Problem ? e : new Problem(`${what} failed (${kindOf(e)})`, e instanceof Error ? e.message : ''));
+export const failure = (what: string, e: unknown): ModelFailure => (isOurs(e) ? e : new Problem({ ours: `${what} failed (${kindOf(e)})`, theirs: e instanceof Error ? e.message : '' }));
 
 export const SORRY = 'Something went wrong on the server.';
 /** All of these say in our own words what is wrong. Agent Access knows nothing of what is remembered. */
-const isPlain = (e: unknown): e is Error => e instanceof Problem || e instanceof MemoryError || e instanceof AccessError;
+const PLAIN = [Invalid, Unauthorized, Forbidden, NotFound, Conflict, AccessError, AccessRefused, AccessUnreachable];
+const isPlain = (e: unknown): e is Error => isOurs(e) || PLAIN.some((kind) => e instanceof kind);
 
 export const forPerson = (e: unknown): string => (isPlain(e) ? e.message : SORRY);
 /** To keep with the memory. Without their words, which may quote a turn that is erased one day. */
-export const forLater = (e: unknown): string => (e instanceof Problem ? e.ours : forPerson(e));
+export const forLater = (e: unknown): string => (isOurs(e) ? e.ours : forPerson(e));
 export function forLog(e: unknown): string {
-  if (e instanceof Problem) return e.ours;
+  if (isOurs(e)) return e.ours;
   if (isPlain(e)) return e.message;
   const frames = e instanceof Error ? (e.stack ?? '').replace(e.message, () => '').split('\n').filter((line) => line.startsWith('    at ')) : [];
   return [kindOf(e), ...frames].join('\n');
@@ -30,6 +42,15 @@ export function forLog(e: unknown): string {
 /** Such as "TypeError, ECONNREFUSED": a failed connection says why only in its cause. */
 function kindOf(e: unknown): string {
   if (!(e instanceof Error)) return typeof e;
-  const code = 'code' in e && /^\w{1,40}$/.test(String(e.code)) ? ` ${String(e.code)}` : '';
-  return `${e.name}${code}${e.cause === undefined ? '' : `, ${kindOf(e.cause)}`}`;
+  const why = ['reason' in e && e.reason, 'code' in e && e.code].find((word) => typeof word === 'string' && /^\w{1,40}$/.test(word));
+  return `${e.name}${why ? ` ${String(why)}` : ''}${e.cause === undefined ? '' : `, ${kindOf(e.cause)}`}`;
 }
+
+/** Whoever reads the log may use any logger, so what failed is put into our own words here, and is never handed on whole. */
+export const logFailure = (what: string, cause: Cause.Cause<unknown>) => Effect.logWarning(`${what}: ${forLog(Cause.squash(cause))}`);
+
+/** Writes to the log of the server: our words, and of what failed no more than `forLog` says. */
+export const logTo = (line: (text: string) => void) => Logger.layer([Logger.make(({ message, cause }) => {
+  const said = [message].flat().filter((part) => typeof part === 'string').join(' ');
+  line(cause.reasons.length ? `${said}: ${forLog(Cause.squash(cause))}` : said);
+})]);

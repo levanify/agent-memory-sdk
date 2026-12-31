@@ -1,7 +1,7 @@
 /** What was erased, forgotten or muted stays away, by whatever way it comes back. And nothing else goes with it. */
 import { createServer } from 'node:http';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import type { Memory } from '../src/core/engine.js';
+import type { Memory } from '../src/runtime.js';
 import type { SavedRecord } from '../src/types.js';
 import { fact, openApp, openTest, scripted } from './helpers.js';
 
@@ -153,15 +153,14 @@ it('an export that fails says nothing of the memory, at its start or in the midd
   const p = await t.person();
   await p.owner.ingest([turn(1, 'My code is zebedee')], file);
   const app = await openApp(t);
-  const { asUser } = t.service.db;
   for (const good of [0, 1]) {
     let n = 0;
-    t.service.db.asUser = (id, work) => (n++ < good ? asUser(id, work) : Promise.reject(new Error('could not read "My code is zebedee"')));
+    t.trouble.inMemory = () => (n++ < good ? undefined : new Error('could not read "My code is zebedee"'));
     app.logs.length = 0;
     try {
       const r = await app.send('/v1/export', { headers: { cookie: p.cookie } });
       if (good) await expect(r.text()).rejects.toThrow(/^Something went wrong on the server\.$/); else expect([r.status, await r.text()]).toEqual([500, expect.not.stringContaining('zebedee')]);
-    } finally { t.service.db.asUser = asUser; }
+    } finally { t.trouble.inMemory = null; }
     expect(app.logs).toEqual([expect.stringMatching(/^GET \/v1\/export failed: Error\n/)]);
     expect(app.logs.join()).not.toContain('zebedee');
   }

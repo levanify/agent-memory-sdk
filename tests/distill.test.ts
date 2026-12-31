@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { RejectedInput, UnusableAnswer } from '../src/core/models.js';
+import { RejectedInput, UnusableAnswer } from '../src/core/problem.js';
 import { fact, openTest, scripted } from './helpers.js';
 
 // One database for the file; each test has its own person and its own scripted model.
@@ -113,21 +113,21 @@ describe('distilling', () => {
   });
 
   it('counts refused calls against the limit', async () => {
-    const { t, p, agent } = await start(new UnusableAnswer('refused', { inputTokens: 700, outputTokens: 5 }));
+    const { t, p, agent } = await start(new UnusableAnswer({ ours: 'refused', inputTokens: 700, outputTokens: 5 }));
     await agent.memory.ingest([turn(1, 'one')]);
     await expect(t.service.distil(p.userId)).rejects.toThrow('refused');
     expect((await t.service.stats(p.userId)).llm).toMatchObject({ monthCalls: 1, monthInputTokens: 700 });
   });
 
   it('never writes off turns because of a model that does not work', async () => {
-    const { t, p, model, agent } = await start(...Array.from({ length: 200 }, () => new UnusableAnswer('Please sign in')));
+    const { t, p, model, agent } = await start(...Array.from({ length: 200 }, () => new UnusableAnswer({ ours: 'Please sign in', inputTokens: 0, outputTokens: 0 })));
     await agent.memory.ingest(Array.from({ length: 60 }, (_, i) => turn(i, `message ${i}`)));
     await expect(t.service.distil(p.userId)).rejects.toThrow('Please sign in');
     expect(model.prompts.length).toBeLessThanOrEqual(10);
     expect(await t.service.stats(p.userId)).toMatchObject({ pending: 60, llm: { lastError: 'Please sign in' } });
   });
 
-  it.each([['refuses to answer', new UnusableAnswer('no')], ['rejects as input', new RejectedInput('answered 400')]])('goes on without a turn the model %s', async (_, error) => {
+  it.each([['refuses to answer', new UnusableAnswer({ ours: 'no', inputTokens: 0, outputTokens: 0 })], ['rejects as input', new RejectedInput({ ours: 'answered 400' })]])('goes on without a turn the model %s', async (_, error) => {
     const poison = (prompt: string) => { if (prompt.includes('POISON')) throw error; return { facts: [fact(`Saw ${prompt.match(/message \d+/)![0]}`, [1])] }; };
     const { t, p, agent } = await start(...Array.from({ length: 50 }, () => poison));
     await agent.memory.ingest([turn(0, 'POISON'), ...Array.from({ length: 9 }, (_, i) => turn(i + 1, `message ${i + 1}`))]);
@@ -165,7 +165,7 @@ describe('distilling', () => {
   });
 
   it('gets past a turn the model refuses, and still distils its neighbours', async () => {
-    const bad = (prompt: string) => { if (prompt.includes('POISON')) throw new UnusableAnswer('refused'); return { facts: prompt.includes('green') ? [fact('Likes green', [prompt.indexOf('green') < prompt.indexOf('"turn":2') || !prompt.includes('"turn":2') ? 1 : 2])] : [] }; };
+    const bad = (prompt: string) => { if (prompt.includes('POISON')) throw new UnusableAnswer({ ours: 'refused', inputTokens: 0, outputTokens: 0 }); return { facts: prompt.includes('green') ? [fact('Likes green', [prompt.indexOf('green') < prompt.indexOf('"turn":2') || !prompt.includes('"turn":2') ? 1 : 2])] : [] }; };
     const { t, p, agent } = await start(...Array.from({ length: 12 }, () => bad));
     await agent.memory.ingest([turn(1, 'hello there'), turn(2, 'POISON'), turn(3, 'i like green'), turn(4, 'bye now')]);
     expect(await t.service.distil(p.userId)).toMatchObject({ events: 4 });

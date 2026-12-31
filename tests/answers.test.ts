@@ -11,6 +11,8 @@ afterAll(() => t.close());
 const plain = (text: string) => text.replace(/\b([ef])_[0-9a-z]{6,}\b/gi, '$1_ID').replace(/[0-9a-f]{8}-[0-9a-f-]{27}/g, 'UUID').replace(/\d{4}-\d\d-\d\dT[\d:.]+Z/g, 'TIME').replace(/\b20\d\d-\d\d-\d\d\b/g, 'DAY').replace(/\b\d{1,2} [A-Z][a-z]{2} 20\d\d\b/g, 'DAY');
 /** An export goes by id, and ids are random: which of two facts comes first says nothing. */
 const inOrder = (text: string) => text.startsWith('{"type":"agent-memory"') ? text.split('\n').sort().join('\n') : text;
+/** The order of the keys in an object says nothing. */
+const sorted = (value: unknown): unknown => (Array.isArray(value) ? value.map(sorted) : value && typeof value === 'object' ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => (a < b ? -1 : 1)).map(([k, v]) => [k, sorted(v)])) : value);
 const HEADERS = ['content-type', 'cache-control', 'www-authenticate', 'content-security-policy', 'x-content-type-options', 'referrer-policy', 'x-frame-options', 'content-disposition', 'allow', 'location'];
 
 type Ask = [method: string, path: string, body?: unknown];
@@ -69,5 +71,5 @@ it('to a chat that calls the tools', async () => {
     all.instructions = mcp.getInstructions();
     await mcp.close();
   }
-  await expect(`${plain(JSON.stringify(all, null, 1))}\n`).toMatchFileSnapshot('fixtures/answers-mcp.json');
+  await expect(`${plain(JSON.stringify(sorted(all), null, 1))}\n`).toMatchFileSnapshot('fixtures/answers-mcp.json');
 });

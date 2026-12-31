@@ -2,7 +2,18 @@ import { mkdtemp, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { Effect, Exit, Scope } from 'effect';
 import { crossEncoder, startReader } from '../src/core/cross-encoder.js';
+import { logTo } from '../src/core/problem.js';
+
+let scope: Scope.Closeable;
+beforeEach(async () => { scope = await Effect.runPromise(Scope.make()); });
+afterEach(() => Effect.runPromise(Scope.close(scope, Exit.void)));
+/** Lives until the end of the test, and says what it does to `log`. */
+const reranker = async (log: (line: string) => void, patienceMs?: number) => {
+  const made = await Effect.runPromise(crossEncoder({ folder, environment: process.env, ...(patienceMs !== undefined && { patienceMs }) }).pipe(Scope.provide(scope), Effect.provide(logTo(log))));
+  return { isReady: made.isReady, score: (question: string, passages: string[]) => Effect.runPromise(made.score(question, passages)) };
+};
 
 let folder = '';
 beforeEach(async () => { folder = await mkdtemp(join(tmpdir(), 'agent-memory-models-')); });
@@ -12,16 +23,16 @@ describe('fetching the reranker', () => {
   const started = async (answer: () => Promise<Response>) => {
     vi.stubGlobal('fetch', answer);
     const said: string[] = [];
-    const reranker = crossEncoder(folder, (m) => said.push(m));
+    const made = await reranker((m) => said.push(m));
     await vi.waitFor(() => expect(said.join('\n')).toContain('no reranking until the next start'));
-    return { reranker, said: said.join('\n') };
+    return { made, said: said.join('\n') };
   };
 
   it('does not use or keep a file that is not the one expected', async () => {
-    const { reranker, said } = await started(async () => new Response('something else'));
+    const { made, said } = await started(async () => new Response('something else'));
     expect(said).toContain('is not the file it should be');
-    expect(reranker.ready).toBe(false);
-    expect(await reranker.score('q', ['p'])).toBeNull();
+    expect(made.isReady()).toBe(false);
+    expect(await made.score('q', ['p'])).toBeNull();
     expect(await readdir(folder)).toEqual([]);
   });
 
@@ -29,15 +40,18 @@ describe('fetching the reranker', () => {
     ['the network is down', async () => { throw new TypeError('fetch failed'); }],
     ['the publisher refuses', async () => new Response('', { status: 503 })],
   ])('leaves search working when %s', async (_, answer) => {
-    const { reranker } = await started(answer);
-    expect(reranker.ready).toBe(false);
-    expect(await reranker.score('q', ['p'])).toBeNull();
+    const { made } = await started(answer);
+    expect(made.isReady()).toBe(false);
+    expect(await made.score('q', ['p'])).toBeNull();
   });
 });
 
 describe('the process that reads', () => {
   const script = new URL('./fixtures/reader.mjs', import.meta.url).pathname;
-  const start = (stuckMs?: number) => startReader(script, {}, stuckMs);
+  const start = async (stuckMs?: number, setup = {}) => {
+    const { score, ended } = await Effect.runPromise(startReader({ script, setup, environment: process.env, ...(stuckMs !== undefined && { stuckMs }) }).pipe(Scope.provide(scope)));
+    return { ended: Effect.runPromise(ended), score: (question: string, passages: string[], patienceMs: number) => Effect.runPromise(score(question, passages, patienceMs)) };
+  };
 
   it('answers each question with its own scores', async () => {
     const reader = await start();
@@ -70,7 +84,7 @@ describe('the process that reads', () => {
   });
 
   it('says so when it cannot start, and gets no keys', async () => {
-    await expect(startReader(script, { broken: true })).rejects.toThrow('ended with code 3');
+    await expect(start(undefined, { broken: true })).rejects.toMatchObject({ ours: expect.stringContaining('ended with code 3') });
     vi.stubEnv('OPENAI_API_KEY', 'sk-test');
     expect(await (await start()).score('secrets', [], 10_000)).toEqual([]);
     vi.unstubAllEnvs();
@@ -82,9 +96,9 @@ describe.runIf(process.env.TEST_RERANKER === '1')('the real reranker', () => {
   it('finds the passage that answers, and gives up when it runs out of time', { timeout: 600_000 }, async () => {
     const said: string[] = [];
     const log = (m: string) => { said.push(m); };
-    const reranker = crossEncoder(folder, log, 60_000);
-    await vi.waitFor(() => { if (!reranker.ready) throw new Error(said.join('\n')); }, { timeout: 540_000, interval: 500 });
-    const scores = await reranker.score('Which hotel did I pick in Lisbon?', ['User: The weather was nice today', 'User: I booked the Alfama guesthouse for our Lisbon stay', 'User: Fix the failing test in parser.ts']);
+    const made = await reranker(log, 60_000);
+    await vi.waitFor(() => { if (!made.isReady()) throw new Error(said.join('\n')); }, { timeout: 540_000, interval: 500 });
+    const scores = await made.score('Which hotel did I pick in Lisbon?', ['User: The weather was nice today', 'User: I booked the Alfama guesthouse for our Lisbon stay', 'User: Fix the failing test in parser.ts']);
     expect(scores).toHaveLength(3);
     expect(scores![1]).toBeGreaterThan(Math.max(scores![0]!, scores![2]!) + 5);
 
@@ -92,12 +106,12 @@ describe.runIf(process.env.TEST_RERANKER === '1')('the real reranker', () => {
     let longest = 0;
     let last = performance.now();
     const beat = setInterval(() => { longest = Math.max(longest, performance.now() - last); last = performance.now(); }, 10);
-    expect(await reranker.score('Which hotel?', Array.from({ length: 24 }, () => 'a longer passage about hotels '.repeat(60)))).toHaveLength(24);
+    expect(await made.score('Which hotel?', Array.from({ length: 24 }, () => 'a longer passage about hotels '.repeat(60)))).toHaveLength(24);
     clearInterval(beat);
     expect(longest).toBeLessThan(500);
 
-    const hurried = crossEncoder(folder, log, -1);
-    await vi.waitFor(() => { if (!hurried.ready) throw new Error(said.join('\n')); }, { timeout: 60_000, interval: 200 });
+    const hurried = await reranker(log, -1);
+    await vi.waitFor(() => { if (!hurried.isReady()) throw new Error(said.join('\n')); }, { timeout: 60_000, interval: 200 });
     expect(await hurried.score('q', ['p'])).toBeNull();
   });
 });

@@ -3,9 +3,9 @@ import { fileURLToPath } from 'node:url';
 import { AccessError, justMe, type People } from '@agent-access/client';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { MemoryClient, signIn } from '../src/client/index.js';
-import { UnusableAnswer } from '../src/core/models.js';
+import { UnusableAnswer } from '../src/core/problem.js';
 import { SCOPES } from '../src/server/callers.js';
-import { createApp } from '../src/server/http.js';
+import { createApp } from '../src/runtime.js';
 import { fact, openTest, origin, scripted } from './helpers.js';
 
 type Taken = { organization: string; person: string | null; credits: number; settled?: number };
@@ -138,7 +138,7 @@ describe('credits', () => {
     const p = await t.person('Olive', studio);
     const { memory } = await (await p.at(studio)).connect('codex');
     await memory.ingest([turn(1, 'the lynx deal')]);
-    model = scripted(new UnusableAnswer('cut off', { inputTokens: 200, outputTokens: 0 }), { facts: [] });
+    model = scripted(new UnusableAnswer({ ours: 'cut off', inputTokens: 200, outputTokens: 0 }), { facts: [] });
     await memory.ingest([turn(2, 'the other deal')]);
     await as(p, studio).consolidate();
     // The scripted model says 1000 tokens in and 100 out for an answer: 100 and 500 credits for a million.

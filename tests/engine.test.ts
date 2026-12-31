@@ -1,6 +1,6 @@
 /** What is kept of a conversation, and the facts on top of it. */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { MemoryError } from '../src/types.js';
+import { Forbidden } from '../src/errors.js';
 import { clean } from '../src/core/text.js';
 import { openTest } from './helpers.js';
 
@@ -87,7 +87,7 @@ describe('capture', () => {
   it('does not let a chat app upload conversations', async () => {
     const p = await t.person();
     const chat = await p.connect('chatgpt', { channel: 'mcp' });
-    await expect(chat.memory.ingest([turn(1, 'x')])).rejects.toThrow(MemoryError);
+    await expect(chat.memory.ingest([turn(1, 'x')])).rejects.toThrow(Forbidden);
   });
 });
 

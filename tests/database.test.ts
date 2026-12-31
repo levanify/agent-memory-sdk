@@ -6,10 +6,9 @@ import { PGlite } from '@electric-sql/pglite';
 import { vector } from '@electric-sql/pglite-pgvector';
 import pg from 'pg';
 import { describe, expect, it, vi } from 'vitest';
-import { Connections } from '../src/core/connections.js';
-import { openDb } from '../src/core/db.js';
 import { MIGRATIONS } from '../src/core/schema.js';
 import { openTest } from './helpers.js';
+import { openDb } from './opened.js';
 import { hostedDatabase, run } from './pooler.js';
 
 /** One per migration that has been released. Add to the end; never change one. */
@@ -50,7 +49,7 @@ it('keeps what somebody had here before people came from Agent Access', async ()
         select gen_random_uuid(), '${ID}', name, name, role, 'hook', 'personal', '{personal}' from (values ('dashboard', 'owner'), ('command line', 'owner'), ('codex', 'agent'), ('cursor', 'agent')) v(name, role);`);
     await old.close();
     const db = await openDb(folder);
-    const connections = new Connections(db);
+    const { connections } = db;
     expect((await connections.forPerson({ person: 'me', organization: 'home' })).userId).toBe(ID);
     expect((await connections.list(ID)).map((c) => c.platform).sort()).toEqual(['codex', 'cursor']);
     await db.close();
@@ -62,7 +61,7 @@ it('refuses a folder that another container has open, where the server has the s
   const first = await openDb(folder);
   try {
     vi.resetModules();
-    const there = await import('../src/core/db.js');
+    const there = await import('./opened.js');
     try {
       await expect(there.openDb(folder).then((db) => db.close())).rejects.toThrow(/already open in another process/);
     } finally { await first.close(); }

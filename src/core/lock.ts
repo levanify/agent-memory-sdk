@@ -1,6 +1,6 @@
 /** One process per embedded database: a second one on the same folder loses what either of them writes. */
 import { execFileSync } from 'node:child_process';
-import { readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 
 interface Holder { pid: number; command: string | undefined }
@@ -49,6 +49,12 @@ export function lock(file: string): () => void {
     return () => { unmark(); free(); };
   } catch (e) { free(); throw e; }
 }
+/** For the database package, which makes everything else around the folder. */
+export async function hold(folder: string): Promise<() => void> {
+  mkdirSync(folder, { recursive: true, mode: 0o700 });
+  return lock(lockFile(folder));
+}
+
 /** Says which process it is, for `agent-memory stop`. It was the only lock until 0.9.0, which can still be running. */
 function mark(file: string): () => void {
   const mine = JSON.stringify({ pid: process.pid, command: commandOf(process.pid) } satisfies Holder);

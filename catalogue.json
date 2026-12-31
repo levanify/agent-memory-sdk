@@ -164,6 +164,27 @@
     ],
     "server: createApp": [
       "tests/server.test.ts: a program can have memory inside, which works in the background and is there after a restart"
+    ],
+    "effect: databaseAt": [
+      "tests/server.test.ts: a program that is written with Effect can have it inside too"
+    ],
+    "effect: logTo": [
+      "tests/server.test.ts: a program that is written with Effect can have it inside too"
+    ],
+    "effect: Memories": [
+      "tests/server.test.ts: a program that is written with Effect can have it inside too"
+    ],
+    "effect: memoryApp": [
+      "tests/server.test.ts: a program that is written with Effect can have it inside too"
+    ],
+    "effect: modelsFrom": [
+      "tests/server.test.ts: a program that is written with Effect can have it inside too"
+    ],
+    "effect: readProviders": [
+      "tests/server.test.ts: a program that is written with Effect can have it inside too"
+    ],
+    "effect: SCOPES": [
+      "tests/server.test.ts: a program that is written with Effect can have it inside too"
     ]
   },
   "commands": {

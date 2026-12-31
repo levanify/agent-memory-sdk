@@ -5,7 +5,8 @@
  * scan of those takes milliseconds; a shared approximate index quietly loses results for small users.
  */
 import { visible, wordPrefix, type View } from './access.js';
-import type { Sql } from './db.js';
+import { Effect } from 'effect';
+import { query, type Value } from './db.js';
 import type { Span } from './when.js';
 
 /** A word in more rows than this says little; it scores, but never selects. */
@@ -41,13 +42,13 @@ export interface Found {
   averageLength: Record<Candidate['kind'], number>;
 }
 
-export async function findCandidates(sql: Sql, userId: string, view: View, asked: Asked): Promise<Found> {
+export const findCandidates = Effect.fnUntraced(function* (userId: string, view: View, asked: Asked) {
   const prefix = wordPrefix(userId);
-  const size = await sizes(sql, userId, view);
+  const size = yield* sizes(userId, view);
   const averageLength = { event: size.events, fact: size.facts };
   if (!size.n) return { rows: [], weight: new Map(), asked: 0, averageLength };
 
-  const frequency = await frequencies(sql, asked.words.map((w) => `${prefix}:${w}`), view);
+  const frequency = yield* frequencies(asked.words.map((w) => `${prefix}:${w}`), view);
   const often = (w: string) => frequency.get(`${prefix}:${w}`) ?? 0;
   const weightOf = (w: string) => Math.log(1 + (Math.max(size.n, ENOUGH, often(w)) - often(w) + 0.5) / (often(w) + 0.5));
   const known = asked.words.filter((w) => often(w)).sort((a, b) => often(a) - often(b)).slice(0, MAX_WORDS);
@@ -63,8 +64,8 @@ export async function findCandidates(sql: Sql, userId: string, view: View, asked
   const common = picking.length === 1 && often(picking[0]!) >= COMMON;
   const terms = (common ? known.slice(0, 4) : picking).map((w) => `'${prefix}:${w}'`);
 
-  const args: unknown[] = [userId, view.spaces, view.muted, asked.session, known.map((w) => `${prefix}:${w}`)];
-  const arg = (x: unknown) => `$${args.push(x)}`;
+  const args: Value[] = [userId, view.spaces, view.muted, asked.session, known.map((w) => `${prefix}:${w}`)];
+  const arg = (x: Value) => `$${args.push(x)}`;
   const holding = terms.length ? arg(terms.join(common ? ' & ' : ' | ')) : null;
   const recent = common ? arg(terms.join(' | ')) : null;
   // The server behind a model's name can change, and vectors of another size cannot be compared: that is an error, not a low score.
@@ -89,35 +90,35 @@ export async function findCandidates(sql: Sql, userId: string, view: View, asked
           select array_agg(substr(lexeme, ${prefix.length + 2})) as words, array_agg(cardinality(positions)) as counts from unnest(t.terms) where lexeme = any($5::text[])) hit
        where ${mine} and t.id in (${found.join(' union ') || 'null'})`;
   };
-  const { rows } = await sql.query<Candidate>(`${part('events')} union all ${part('facts')}`, args);
+  const { rows } = yield* query<Candidate>(`${part('events')} union all ${part('facts')}`, args);
   return { rows, weight: new Map(known.map((w) => [w, weightOf(w)])), asked: asked.words.reduce((sum, w) => sum + weightOf(w), 0), averageLength };
-}
+});
 
 /** How many rows hold each word. Rare words carry the meaning; "the usual words" select nothing. */
-async function frequencies(sql: Sql, keys: string[], view: View): Promise<Map<string, number>> {
+const frequencies = Effect.fnUntraced(function* (keys: string[], view: View) {
   const out = new Map<string, number>();
   if (!keys.length) return out;
   for (const table of ['events', 'facts']) {
-    const { rows } = await sql.query<{ word: string; n: number }>(`select word, n from ${table}_frequency($1::text[], ${COMMON}, $2::text[], $3::text[])`, [keys, view.spaces, view.muted]);
+    const { rows } = yield* query<{ word: string; n: number }>(`select word, n from ${table}_frequency($1::text[], ${COMMON}, $2::text[], $3::text[])`, [keys, view.spaces, view.muted]);
     for (const r of rows) out.set(r.word, (out.get(r.word) ?? 0) + r.n);
   }
   return out;
-}
+});
 
 interface Size { n: number; events: number; facts: number }
 const KEEP_SIZES_FROM = 5000;
 const KEPT_SIZES = 5000;
 const counted = new Map<string, { size: Size; until: number }>();
 /** How much there is only weighs words, so for a long history a count a minute old will do. */
-async function sizes(sql: Sql, userId: string, view: View): Promise<Size> {
+const sizes = Effect.fnUntraced(function* (userId: string, view: View) {
   const key = JSON.stringify([userId, view.spaces, view.muted]);
   const kept = counted.get(key);
   if (kept && kept.until > Date.now()) return kept.size;
-  const size = (await sql.query<Size>(
+  const size = (yield* query<Size>(
     `select e.n + f.n as n, e.len as events, f.len as facts from
       (select count(*)::int as n, coalesce(avg(length), 1)::float as len from events t where user_id = $1 and ${visible('t', 2, 3)}) e,
       (select count(*)::int as n, coalesce(avg(length), 1)::float as len from facts t where user_id = $1 and status = 'active' and ${visible('t', 2, 3)}) f`, [userId, view.spaces, view.muted])).rows[0]!;
   if (counted.size > KEPT_SIZES) counted.clear();
   if (size.n > KEEP_SIZES_FROM) counted.set(key, { size, until: Date.now() + 60_000 });
   return size;
-}
+});

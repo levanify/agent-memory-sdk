@@ -4,9 +4,10 @@
  * in other languages search goes by words. See models/README.md for where the table comes from.
  */
 import { readFileSync } from 'node:fs';
-import type { Sql } from './db.js';
-import { RejectedInput, type Embedder } from './models.js';
-import { failure, Problem } from './problem.js';
+import { Effect, Fiber, FiberHandle } from 'effect';
+import { asJson, type Asked, type Value } from './db.js';
+import type { Embeds } from './models.js';
+import { type ModelFailure, Problem } from './problem.js';
 
 const FOLDER = new URL('../../models/', import.meta.url);
 const SIZE = 256;
@@ -61,7 +62,7 @@ export function meaning(text: string): number[] | null {
   return unit(sum);
 }
 
-export const builtIn: Embedder = { name: 'builtin/potion-base-8M', instant: true, embed: async (texts) => texts.map(meaning) };
+export const builtIn: Embeds = { name: 'builtin/potion-base-8M', instant: true, embed: (texts) => Effect.sync(() => texts.map(meaning)) };
 
 const unit = (v: number[]): number[] | null => { const length = Math.hypot(...v); return length ? v.map((x) => x / length) : null; };
 
@@ -74,55 +75,49 @@ function turnMeaning(user: number[] | null, reply: number[] | null): number[] | 
 }
 
 /** Give rows that have none their vector, newest first: one user's when `userId` is set, else everyone's. Returns how many. */
-export async function embedRows(sql: Sql, embedder: Embedder, limit: number, userId: string | null = null): Promise<number> {
+export const embedRows = Effect.fnUntraced(function* <R>(query: <T extends object>(text: string, values: readonly Value[]) => Asked<T, R>, embedder: Embeds, limit: number, userId: string | null = null) {
   const part = (table: string, said: string, reply: string, time: string) =>
     `(select '${table}' as table, user_id::text, id, ${said} as said, ${reply} as reply, text_hash from ${table} where embedding_model is null and ($1::uuid is null or user_id = $1) order by ${time} desc limit ${limit})`;
-  const pending = (await sql.query<{ table: string; user_id: string; id: string; said: string; reply: string; text_hash: string }>(
+  const pending = (yield* query<{ table: string; user_id: string; id: string; said: string; reply: string; text_hash: string }>(
     `${part('facts', 'text', `''`, 'created_at')} union all ${part('events', `left(user_text, ${MAX_CHARS})`, `left(assistant_text, ${MAX_CHARS})`, 'received_at')}`, [userId])).rows;
   const texts = pending.flatMap((r) => [r.said, r.reply]);
-  const answers = await embedAll(embedder, texts.filter((x) => x.trim()));
+  const answers = yield* embedAll(embedder, texts.filter((x) => x.trim()));
   const vectors = texts.map((x) => (x.trim() ? answers.shift() ?? null : null));
   const given = pending.map((r, i) => ({ ...r, vector: turnMeaning(vectors[i * 2]!, vectors[i * 2 + 1]!) }));
   for (const table of ['facts', 'events']) {
-    const rows = given.filter((r) => r.table === table);
-    if (rows.length) await sql.query(
-      `update ${table} t set embedding = v.vec::vector, embedding_model = $5 from unnest($1::uuid[], $2::text[], $3::text[], $4::text[]) as v(user_id, id, hash, vec)
-        where t.user_id = v.user_id and t.id = v.id and t.text_hash = v.hash`,
-      [rows.map((r) => r.user_id), rows.map((r) => r.id), rows.map((r) => r.text_hash), rows.map((r) => r.vector && `[${r.vector.join(',')}]`), embedder.name]);
+    const rows = given.filter((r) => r.table === table).map((r) => ({ user_id: r.user_id, id: r.id, hash: r.text_hash, vec: r.vector && `[${r.vector.join(',')}]` }));
+    if (rows.length) yield* query(
+      `update ${table} t set embedding = v.vec::vector, embedding_model = $2 from jsonb_to_recordset($1::jsonb) as v(user_id uuid, id text, hash text, vec text)
+        where t.user_id = v.user_id and t.id = v.id and t.text_hash = v.hash`, [asJson(rows), embedder.name]);
   }
   return pending.length;
-}
+});
 
 /** One text the provider will not take must not hold up everyone else's, so it goes without a vector. */
-async function embedAll(embedder: Embedder, texts: string[]): Promise<(number[] | null)[]> {
-  if (!texts.length) return [];
-  try {
-    const vectors = await embedder.embed(texts);
+const embedAll = (embedder: Embeds, texts: string[]): Effect.Effect<(number[] | null)[], ModelFailure> => {
+  if (!texts.length) return Effect.succeed([]);
+  const half = Math.ceil(texts.length / 2);
+  return embedder.embed(texts).pipe(
     // Or the rest would be marked as done, without a vector, for good.
-    if (vectors.length !== texts.length) throw new Problem(`${embedder.name} answered for ${vectors.length} of ${texts.length} texts.`);
-    return vectors;
-  } catch (e) {
-    if (!(e instanceof RejectedInput)) throw failure(embedder.name, e);
-    if (texts.length === 1) return [null];
-    const half = Math.ceil(texts.length / 2);
-    return [...await embedAll(embedder, texts.slice(0, half)), ...await embedAll(embedder, texts.slice(half))];
-  }
-}
+    Effect.filterOrFail((vectors) => vectors.length === texts.length, (vectors) => new Problem({ ours: `${embedder.name} answered for ${vectors.length} of ${texts.length} texts.` })),
+    Effect.catchTag('RejectedInput', () => (texts.length === 1
+      ? Effect.succeed([null])
+      : Effect.map(Effect.all([embedAll(embedder, texts.slice(0, half)), embedAll(embedder, texts.slice(half))]), (parts) => parts.flat()))));
+};
 
 /** How alike a model finds sentences that have nothing in common. Many never go below 0.4, and only what is above counts. */
 const UNRELATED = ['The bakery opens at seven.', 'Install the database driver first.', 'My knee hurts when I run.', 'The treaty was signed in 1648.', 'She paints birds in watercolour.', 'Interest rates rose again.'];
-const floors = new WeakMap<Embedder, Promise<number>>();
-export function floorOf(embedder: Embedder): Promise<number> {
-  if (embedder.instant) return Promise.resolve(0);
-  let floor = floors.get(embedder);
-  if (!floor) {
-    floor = embedder.embed(UNRELATED).then((vs) => {
-      const v = vs.map((x) => x && unit(x)).filter((x) => x !== null);
-      const pairs = v.flatMap((a, i) => v.slice(0, i).map((b) => a.reduce((s, x, k) => s + x * b[k]!, 0)));
-      return Math.min(0.9, Math.max(0, pairs.reduce((a, b) => a + b, 0) / Math.max(1, pairs.length)));
-    });
-    floors.set(embedder, floor);
-    floor.catch(() => floors.delete(embedder));
-  }
-  return floor;
-}
+/**
+ * Asked for once, and again only if that failed. It is not a part of the search that needs it first: that one goes on
+ * without it after a moment, and the next one has it.
+ */
+export const floorOf = Effect.fnUntraced(function* (embedder: Embeds) {
+  let known = embedder.instant ? 0 : undefined;
+  const asking = yield* FiberHandle.make<number, ModelFailure>();
+  const ask = Effect.map(embedder.embed(UNRELATED), (vectors) => {
+    const v = vectors.map((x) => x && unit(x)).filter((x) => x !== null);
+    const pairs = v.flatMap((a, i) => v.slice(0, i).map((b) => a.reduce((s, x, k) => s + x * b[k]!, 0)));
+    return known = Math.min(0.9, Math.max(0, pairs.reduce((a, b) => a + b, 0) / Math.max(1, pairs.length)));
+  });
+  return Effect.suspend(() => (known === undefined ? Effect.flatMap(FiberHandle.run(asking, ask, { onlyIfMissing: true }), Fiber.join) : Effect.succeed(known)));
+});

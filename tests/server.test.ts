@@ -2,9 +2,13 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { layerFrom, People } from '@agent-access/client/effect';
 import { pretendPeople } from '@agent-access/client/testing';
+import { webHandler } from '@agent-kit/product/effect';
+import { Context, Effect, Layer } from 'effect';
 import { expect, it } from 'vitest';
 import { MemoryClient } from '../src/client/index.js';
+import { databaseAt, logTo, Memories, memoryApp, modelsFrom, readProviders, SCOPES } from '../src/effect.js';
 import { createApp, Service } from '../src/server/index.js';
 import { fact, origin } from './helpers.js';
 
@@ -29,4 +33,22 @@ it('a program can have memory inside, which works in the background and is there
     expect((await second.ada.recall('lighthouse')).items).toHaveLength(2);
     await second.service.close();
   } finally { rmSync(folder, { recursive: true, force: true }); }
+});
+
+it('a program that is written with Effect can have it inside too', async () => {
+  const people = pretendPeople({ origin, resource: `${origin}/mcp`, scopes: SCOPES });
+  const { cookie } = people.person('Ada');
+  const log: string[] = [];
+  const program = Effect.gen(function* () {
+    const { distiller } = yield* modelsFrom({ llm: 'command:none' }, yield* readProviders({}));
+    const memories = yield* Layer.build(Memories.layer({ people: yield* People, distiller }));
+    expect(Context.get(memories, Memories).canDistil).toBe(true);
+    const answer = yield* webHandler(yield* memoryApp({ origin, webDir: 'web' })).pipe(Effect.provide(memories));
+    const ada = new MemoryClient({ url: origin, session: cookie, fetch: (url, init) => answer(new Request(url, init)) });
+    yield* Effect.promise(() => ada.remember({ text: 'Lives in a lighthouse' }));
+    return yield* Effect.promise(() => ada.recall('lighthouse'));
+  });
+  const { items } = await Effect.runPromise(program.pipe(Effect.provide([databaseAt('memory:'), layerFrom(people, SCOPES), logTo((line) => log.push(line))]), Effect.scoped));
+  expect(items).toMatchObject([{ text: expect.stringContaining('Lives in a lighthouse') }]);
+  expect(log).toEqual([]);
 });

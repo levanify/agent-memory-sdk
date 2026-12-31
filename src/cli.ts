@@ -70,10 +70,9 @@ async function main(): Promise<void> {
     case '--version': return void console.log((await import('./version.js')).VERSION);
 
     case 'serve': {
-      const { runServer, settingsFromEnv } = await import('./server/main.js');
+      const { runServer } = await import('./server/main.js');
       let key: string | undefined;
-      const settings = settingsFromEnv(env, { database: local.dataDir(env), models: local.modelsDir(env), ownerKey: () => key = local.ownerKey(env) });
-      return runServer(settings, () => {
+      return runServer(env, { database: local.dataDir(env), models: local.modelsDir(env), ownerKey: () => key = local.ownerKey(env) }, (settings) => {
         if (!key) return;
         console.error(`Open ${settings.origin} and sign in with this key: ${key}`);
         if (settings.database === local.dataDir(env)) local.useThis(env, settings.port);

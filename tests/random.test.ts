@@ -6,7 +6,7 @@ import * as fc from 'fast-check';
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import { connect, disconnect } from '../src/adapters/connect.js';
 import { HOST_IDS } from '../src/adapters/hosts/index.js';
-import type { Memory } from '../src/core/engine.js';
+import type { Memory } from '../src/runtime.js';
 import type { Distiller } from '../src/core/models.js';
 import { clean, wrap } from '../src/core/text.js';
 import { days } from '../src/core/when.js';

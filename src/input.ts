@@ -1,15 +1,18 @@
 /** Everything that comes from outside is read here, with the schemas of types.ts. */
-import { explain, reading } from '@agent-kit/product/effect/schema';
-import { Result, Schema } from 'effect';
-import { MemoryError } from './types.js';
+import { explain, type Problem, reading } from '@agent-kit/product/effect/schema';
+import { Effect, Result, Schema } from 'effect';
+import { Invalid } from './errors.js';
 
-/** What was sent, as the program uses it, or what is wrong with it. That names fields, and never what was in them. */
-export const read = <S extends Schema.ConstraintDecoder<unknown>>(schema: S): (input: unknown) => Result.Result<S['Type'], MemoryError> => {
+/** Names fields, and never says what was in them. */
+export const inWords = (problems: readonly Problem[]): string => problems.map((p) => `${p.path.join('.') || 'body'}: ${p.message}`).join('; ');
+
+/** What was sent, as the program uses it, or what is wrong with it. */
+export const read = <S extends Schema.ConstraintDecoder<unknown>>(schema: S): (input: unknown) => Result.Result<S['Type'], Invalid> => {
   const decode = Schema.decodeUnknownResult(schema, reading);
-  return (input) => Result.mapError(decode(input), (error) => new MemoryError('invalid', explain(error).map((p) => `${p.path.join('.') || 'body'}: ${p.message}`).join('; ')));
+  return (input) => Result.mapError(decode(input), (error) => new Invalid({ message: inWords(explain(error)) }));
 };
-/** The same for code that still throws. */
-export const readOrThrow = <S extends Schema.ConstraintDecoder<unknown>>(schema: S): (input: unknown) => S['Type'] => {
+/** The same as a step of an Effect. */
+export const taking = <S extends Schema.ConstraintDecoder<unknown>>(schema: S): (input: unknown) => Effect.Effect<S['Type'], Invalid> => {
   const of = read(schema);
-  return (input) => Result.getOrThrowWith(of(input), (e) => e);
+  return (input) => Effect.fromResult(of(input));
 };

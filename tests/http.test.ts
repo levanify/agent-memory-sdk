@@ -65,13 +65,17 @@ describe('REST', () => {
   it('makes one person wait in line, and nobody else', async () => {
     const [busy, other] = [await t.person(), await t.person()];
     const ask = () => app.send('/v1/facts', { headers: { cookie: busy.cookie } }).then((r) => r.status);
-    const answers = Promise.all(Array.from({ length: 100 }, ask));
+    let goOn = () => {};
+    const slow = new Promise<void>((done) => { goOn = done; });
+    t.trouble.inMemory = (userId) => (userId === busy.userId ? slow : null);
+    const answers = Array.from({ length: 100 }, ask);
+    // Four at once and sixty in line. The others hear at once that it is too much.
+    await Promise.any(answers).then((first) => expect(first).toBe(429));
     expect((await as(other).listFacts()).total).toBe(0);
-    const by = (status: number) => (list: number[]) => list.filter((s) => s === status).length;
-    // Four at once and sixty in line. How many more get in depends on how fast the first are done.
-    expect(by(200)(await answers)).toBeGreaterThanOrEqual(64);
-    expect(by(429)(await answers)).toBeGreaterThan(0);
-    expect(by(200)(await answers) + by(429)(await answers)).toBe(100);
+    goOn();
+    t.trouble.inMemory = null;
+    const list = await Promise.all(answers);
+    expect([200, 429].map((status) => list.filter((s) => s === status).length)).toEqual([64, 36]);
     expect(await ask()).toBe(200);
   });
 
@@ -131,10 +135,25 @@ describe('the dashboard', () => {
   });
 });
 
+it('answers one spelling of an address, so that no other goes around a check', async () => {
+  const p = await t.person();
+  const saved = await p.owner.remember({ text: 'My code is zebedee', kind: 'note' });
+  const { token } = await p.connect('codex');
+  const spelled = [`/V1/items/${saved.id}`, `/v1//items/${saved.id}`, `//v1/items/${saved.id}`, `/%761/items/${saved.id}`, `/v1%2Fitems/${saved.id}`, `/v1/items/${saved.id}/`, `/v1/Items/${saved.id}`, `/v1/items;x/${saved.id}`,
+    `/js/../V1/items/${saved.id}`, '/V1/facts', '/v1/facts/', '/%76%31/facts', '/V1/export', '/v1/%65xport/', '/MCP', '/mcp/', '//mcp'];
+  for (const headers of [{}, { cookie: p.cookie }, { authorization: `Bearer ${token}` }]) {
+    for (const path of spelled) {
+      const answer = await app.send(path, { headers });
+      expect([401, 404], path).toContain(answer.status);
+      expect(await answer.text(), path).not.toContain('zebedee');
+    }
+  }
+  expect((await app.send(`/v1/items/${saved.id}`, { headers: { cookie: p.cookie } })).status).toBe(200);
+  expect(app.logs).toEqual([]);
+});
+
 it('says that it is well only while the database answers', async () => {
-  const { service: { db: { admin } } } = t;
   expect(await (await app.send('/healthz')).json()).toEqual({ ok: true, version: VERSION });
-  const { query } = admin;
-  admin.query = () => Promise.reject(new Error('gone'));
-  try { expect((await app.send('/healthz')).status).toBe(500); } finally { admin.query = query; app.logs.length = 0; }
+  t.trouble.everywhere = () => new Error('gone');
+  try { expect((await app.send('/healthz')).status).toBe(500); } finally { t.trouble.everywhere = null; app.logs.length = 0; }
 });

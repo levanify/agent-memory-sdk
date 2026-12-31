@@ -344,11 +344,3 @@ export interface Stats {
   /** Null when none is set up. Not ready while it is being fetched, or when that failed; the log says which. */
   reranker: { model: string; ready: boolean } | null;
 }
-
-/** An error the caller can act on. `code` maps to an HTTP status in one place (server/http.ts). */
-export class MemoryError extends Error {
-  constructor(readonly code: 'invalid' | 'unauthorized' | 'forbidden' | 'not_found' | 'conflict', message: string) {
-    super(message);
-    this.name = 'MemoryError';
-  }
-}

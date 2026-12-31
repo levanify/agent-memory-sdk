@@ -2,6 +2,7 @@
 import { readFileSync } from 'node:fs';
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import * as client from '../src/client/index.js';
+import * as effect from '../src/effect.js';
 import * as server from '../src/server/index.js';
 import { connectMcp, openApp, openTest, type App } from './helpers.js';
 
@@ -30,8 +31,8 @@ it('lists every address', () => {
 });
 
 it('lists everything the package exports', () => {
-  expect(Object.keys((JSON.parse(read('package.json')) as { exports: object }).exports)).toEqual(['.', './client', './server', './package.json']);
-  expect(listed('functions')).toEqual([...Object.keys(client), ...Object.keys(server).map((name) => `server: ${name}`)].sort());
+  expect(Object.keys((JSON.parse(read('package.json')) as { exports: object }).exports)).toEqual(['.', './client', './server', './effect', './package.json']);
+  expect(listed('functions')).toEqual([...Object.keys(client), ...Object.keys(server).map((name) => `server: ${name}`), ...Object.keys(effect).map((name) => `effect: ${name}`)].sort());
 });
 
 it('lists every command', () => {

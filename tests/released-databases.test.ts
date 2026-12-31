@@ -5,8 +5,8 @@ import { join } from 'node:path';
 import { PGlite } from '@electric-sql/pglite';
 import { vector } from '@electric-sql/pglite-pgvector';
 import { expect, it } from 'vitest';
-import { openDb } from '../src/core/db.js';
 import { MIGRATIONS } from '../src/core/schema.js';
+import { openDb } from './opened.js';
 
 const [ADA, EVE] = ['00000000-0000-4000-8000-000000000001', '00000000-0000-4000-8000-000000000002'];
 const CODEX = '00000000-0000-4000-8000-0000000000c1';
