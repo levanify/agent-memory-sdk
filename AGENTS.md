@@ -61,6 +61,8 @@ These need judgment:
 
 - Trust comes from the channel, never from what a text says.
 - Work in the background acts for somebody only after asking again who they are. `DistillWorker` shows how.
+- The row in `distilling` is the stored job of a person: lease, tries and last error. Do not add the job queue of the database package:
+  it keeps the ID of a person for 30 days after their memory was erased.
 - An error made of somebody else's words is a `Problem`: our words for the log, theirs for the person only.
 - Name a test in the catalogue only if it fails when the entry breaks. Break it once to find out.
 - `connect`, `start`, `import` and `evals/answers.ts` change the home folder. Set `HOME` and `AGENT_MEMORY_HOME` to a temporary
