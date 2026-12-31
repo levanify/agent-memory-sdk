@@ -321,7 +321,7 @@ it('with Agent Access, sends agents there to sign in and tells it everything bef
   const told: { action: string; outcome: string }[] = [];
   let busy = true;
   const organizations = [{ id: 'org_1', name: 'Studio', role: 'member' }];
-  const agent = { person: { id: 'usr_1', name: 'Ada', email: 'ada@example.com' }, organizations, principals: ['person:usr_1', 'organization:org_1', 'member:org_1:usr_1'], agent: { id: 'agt_1', name: 'ChatGPT' }, organization: 'org_1', scopes: ['read', 'write'] };
+  const agent = { person: { id: 'usr_1', name: 'Ada', email: 'ada@example.com', confirmed: true }, organizations, principals: ['person:usr_1', 'organization:org_1', 'member:org_1:usr_1'], agent: { id: 'agt_1', name: 'ChatGPT' }, organization: 'org_1', scopes: ['read', 'write'] };
   const access = createHttpServer((req, res) => {
     let body = '';
     req.on('data', (d) => { body += d; }).on('end', () => {
