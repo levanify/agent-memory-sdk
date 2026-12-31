@@ -20,8 +20,13 @@ nothing to do for an upgrade. To go back, install 0.10.0 and start it with the s
 
 For programs that run memory inside themselves:
 
-- `agent-memory-sdk/effect` is new, for programs with Effect. `agent-memory-sdk/server` still gives promises.
-- What goes wrong is no longer a `MemoryError`. `code` and `message` are the same, so look at `code`.
+- `agent-memory-sdk/effect` is new, for programs with Effect. `connections.forPerson` gives what `Memories.memory` asks for. `agent-memory-sdk/server` still gives promises.
+- **Call `close()` when you are done.** A script that only stops working goes on running now: the embedded database and the
+  background work keep it open. `close()` finishes what has begun. What is asked after that is refused at once, also while it waits.
+- What goes wrong is no longer a `MemoryError`. `code` and `message` are the same, so look at `code`. Input that is wrong has the
+  code `invalid`, and is no longer a `ZodError`. A database that is away has the code `unavailable`, and no longer that of the network.
+- `service.db` gives numbers for `numeric` columns, and with a Postgres server for `bigint` too, no longer text. Its values have a
+  type: `unknown[]` does not compile.
 - `createApp` gives `fetch`, `request` and `routes`, and is no longer a Hono app. `database` takes an address or a layer with the
   database, no longer an open one.
 - The pages are in `dist/web`, no longer in `web`. Give that as `webDir`.
