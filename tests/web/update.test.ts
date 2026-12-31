@@ -56,6 +56,13 @@ const onMemory = (facts: Fact[], hash = '#/memory'): Dashboard => {
 const three = () => onMemory([fact('f_1'), fact('f_2'), fact('f_3')]);
 const changeRow = (id: string, change: 'forget' | { status: 'active' } = 'forget'): Message => ({ is: 'change fact', busy: `b ${id}`, id, change, say: 'Done.', from: 'row' });
 
+it('puts memories under their kind in the order they came, and shows no kind that is empty', () => {
+  const d = onMemory([fact('f_1')]).tell({ is: 'filtered', change: { q: 'x' } });
+  const group = (kind: Fact['kind'], ...facts: Fact[]) => ({ kind, facts, total: facts.length });
+  d.tell(foundOf(d.take('find'), [], { groups: [group('preference', fact('f_2', { kind: 'preference' })), group('profile'), group('project', fact('f_3', { kind: 'project' }))] }));
+  expect(all([look(d.model, () => {}).app].flat().filter((one) => typeof one === 'object')).filter(({ tag }) => tag === 'h2').map(({ children }) => words(children))).toEqual([expect.stringContaining('Preferences'), expect.stringContaining('Projects')]);
+});
+
 describe('the door', () => {
   it('asks to sign in, and takes everything of the memory away when the session ends', () => {
     const d = three();

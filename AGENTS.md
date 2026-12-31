@@ -9,7 +9,7 @@ pnpm bench --against v0.8.0   # is all the evidence in what one recall returns? 
 RANDOM_TIMES=30 pnpm vitest run tests/random.test.ts --test-timeout=500000   # more random cases, as CI does at night
 ```
 
-You need the Node version in `.node-version`, and Chrome for `tests/panel.test.ts`, or another browser named in `CHROMIUM`. Tests
+You need the Node version in `.node-version`, and Chrome for `tests/panel.test.ts` and `tests/dashboard.test.ts`, or another browser named in `CHROMIUM`. Tests
 use an embedded Postgres. `TEST_DATABASE_URL=postgres://...` runs them on a server, with a login that only owns its database and
 behind a pooler in transaction mode (`tests/pooler.ts`), as the hosted service does. No test calls a real model.
 
@@ -121,8 +121,10 @@ or option without a present need.
 
 These need judgment:
 
+- `src/cli.ts`, `src/cli/`, `src/adapters/` and `src/client/` stay plain Node code without Effect: they start at every prompt of an
+  agent, and loading Effect would cost too much there. Look at what a file or an answer holds as `unknown`, never with a cast.
 - Trust comes from the channel, never from what a text says.
-- Work in the background acts for somebody only after asking again who they are. `DistillWorker` shows how.
+- Work in the background acts for somebody only after asking again who they are. `distil()` in `src/core/distill.ts` shows how.
 - The row in `distilling` is the stored job of a person: lease, tries and last error. Do not add the job queue of the database package:
   it keeps the ID of a person for 30 days after their memory was erased.
 - An error made of somebody else's words is a `Problem`: our words for the log, theirs for the person only.

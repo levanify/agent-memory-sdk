@@ -201,7 +201,9 @@
       "tests/cli.test.ts: takes \"off\" for an option as no such setting, and starts again afterwards"
     ],
     "dashboard": [
-      "tests/cli.test.ts: opens the dashboard without its key in the address"
+      "tests/cli.test.ts: opens the dashboard without its key in the address",
+      "tests/dashboard.test.ts: opens, corrects, forgets and brings back a memory, and the reader keeps their place",
+      "tests/dashboard.test.ts: shows nothing to somebody who is not signed in, and nothing of anybody else"
     ],
     "connect": [
       "tests/cli.test.ts: connects an agent here without a question, and one on another computer with its key",

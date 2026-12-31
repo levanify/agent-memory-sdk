@@ -12,6 +12,8 @@ src/importers/    readers for old histories
 web/              the dashboard, and the panel for chat apps: TypeScript without a framework. `pnpm build` takes the types off
 ```
 
+The server and everything below it is written with [Effect](https://effect.website). What the hooks and the command line load is plain Node code, because it starts at every prompt. `src/runtime.ts` is the one place where promises and effects meet: `agent-memory-sdk/server` gives promises, and `agent-memory-sdk/effect` the services themselves.
+
 Imports go one way, and `pnpm run lint` refuses the others. `types.ts` imports nothing of ours. `core/` does not know HTTP. `server/` uses `core/`. `client/` depends on nothing but types, because hooks load it before every prompt. `adapters/` and `importers/` use the client or plain data, never the engine.
 
 Inside `core/`, a request goes through `engine.ts`, which decides who may do what:
@@ -28,6 +30,8 @@ whose.ts       whose memory it is, and the one rule for who gets to it; connecti
 schema.ts      migrations; db.ts runs them, on a server or embedded
 problem.ts     what went wrong, for the person and for the log
 ```
+
+The dashboard has one model. `update()` takes the model and a message and gives the next model and what to do now, and touches neither the network nor the page. The views turn the model into markup, `perform.ts` does what has to be done, and `draw.ts` is the only code that makes elements.
 
 Input is checked once, against a schema in `types.ts` that the server, the client library and the engine share.
 

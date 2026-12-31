@@ -3,6 +3,28 @@
 The newest version first. A release takes its notes from here. Earlier notes are in the
 [releases](https://github.com/levanify/agent-memory-sdk/releases).
 
+## Unreleased
+
+Memory is built with Effect now. The tools, the addresses, the commands, the hooks and the database are the same, and there is
+nothing to do for an upgrade. To go back, install 0.10.0 and start it with the same database.
+
+- **An installation is larger: about 150 MB, no longer 60 MB.** The download stays at 7 MB. Hooks and commands do not load the
+  new part and start as fast as before. `agent-memory import` starts about half a second later.
+- **Fixed: a hook lost the turn** when the file with the state of its session was damaged. It starts with an empty state now.
+- Fixed in the dashboard: a change that was saved after you left its page put the address of the old page back; opening another
+  record while you edited one showed it empty; the page did not show that something was erased if the dialog was closed early; a
+  page that could not be loaded again said nothing.
+- A connection to Postgres that takes longer than 10 seconds is given up.
+- An agent that calls a tool that does not exist reads "There is no such tool."
+
+For programs that run memory inside themselves:
+
+- `agent-memory-sdk/effect` is new, for programs with Effect. `agent-memory-sdk/server` still gives promises.
+- What goes wrong is no longer a `MemoryError`. `code` and `message` are the same, so look at `code`.
+- `createApp` gives `fetch`, `request` and `routes`, and is no longer a Hono app. `database` takes an address or a layer with the
+  database, no longer an open one.
+- The pages are in `dist/web`, no longer in `web`. Give that as `webDir`.
+
 ## 0.10.0
 
 - **A server opens at most 5 connections to Postgres, no longer 10.** Set `AGENT_MEMORY_DB_POOL` if it needs more. A value that
