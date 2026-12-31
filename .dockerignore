@@ -4,6 +4,7 @@
 !pnpm-workspace.yaml
 !tsconfig.json
 !tsconfig.build.json
+!effect.json
 !LICENSE
 !src
 !web
