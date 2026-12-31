@@ -1,4 +1,5 @@
 /** What must hold for any input, tried with input that nobody thought of. `RANDOM_TIMES=30` tries as many times more; CI does at night. */
+import { Schema } from 'effect';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import * as fc from 'fast-check';
@@ -310,7 +311,7 @@ it('a damaged or foreign file never stops an import, and yields only what the se
     writeFileSync(file, kind === 'chatgpt' || kind === 'claude' ? `[${lines.join(',')}]` : lines.join('\n'));
     for (const { detect } of Object.values(importers)) expect(typeof await detect(file)).toBe('boolean');
     try {
-      for await (const batch of importers[kind]!.read(file, { stats: newStats() })) for (const e of batch.events ?? []) expect(EventInput.safeParse(e).success).toBe(true);
+      for await (const batch of importers[kind]!.read(file, { stats: newStats() })) for (const e of batch.events ?? []) expect(Schema.decodeUnknownResult(EventInput)(e)).toMatchObject({ _tag: 'Success' });
     } catch (e) { expect((e as Error).name, String((e as Error).stack)).toBe('Error'); } finally { rmSync(folder, { recursive: true, force: true }); }
   }), times(150)));
 

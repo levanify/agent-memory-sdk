@@ -38,7 +38,7 @@ export function mcpServer(act: Do, scopes: readonly string[], log: (line: string
     const answered = ({ text, data }: Answer) => ({ content: [{ type: 'text' as const, text }], structuredContent: { version: 1, personal: true, ...data } });
     server.registerTool(name, { ...about, inputSchema: unchecked(input) }, async (given: object) => {
       try {
-        const answer = await act(name, (memory) => run(memory, input.parse(given)));
+        const answer = await act(name, (memory) => run(memory, checked(input, given)));
         // The panel offers to change something only if it may.
         return { ...answered(answer), _meta: { kit: { writable } } };
       } catch (e) {
@@ -83,7 +83,7 @@ export function mcpServer(act: Do, scopes: readonly string[], log: (line: string
     description: 'Save one lasting fact for all of the user\'s AI agents: a preference, something about the user, a project decision or deadline. One plain sentence that makes sense on its own, with names and dates spelled out. Not for one-off requests, your own guesses, or passwords and keys.',
     input: z.object({
       text: z.string().min(1).max(MAX_FACT_CHARS),
-      kind: FactKind.optional().describe('preference: how agents should work. profile: about the user. project: ongoing work. note: anything else.'),
+      kind: z.enum(FactKind.literals).optional().describe('preference: how agents should work. profile: about the user. project: ongoing work. note: anything else.'),
       project: z.string().max(200).optional().describe('Set only if it matters just for this project.'),
       replaces: z.array(z.string().max(100)).max(20).optional().describe('Ids (f_...) of facts this makes out of date.'),
     }),
@@ -116,6 +116,11 @@ export function mcpServer(act: Do, scopes: readonly string[], log: (line: string
   return server;
 }
 
+function checked<T extends z.ZodType<object>>(input: T, given: object): z.output<T> {
+  const read = input.safeParse(given);
+  if (read.success) return read.data;
+  throw new MemoryError('invalid', read.error.issues.map((i) => `${i.path.join('.') || 'body'}: ${i.message}`).join('; '));
+}
 /** Tells agents what a tool takes, and leaves the checking to `tool`, or the answer to a wrong call would not be ours. */
 const unchecked = (input: z.ZodType<object>) => ({ '~standard': { ...input['~standard'], validate: (value: unknown) => ({ value: value as object }) } });
 

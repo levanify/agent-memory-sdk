@@ -40,7 +40,7 @@ export const drawnIsGone = async (sql: Sql, userId: string, f: Place & { said: D
   await marked(sql, userId, f.text, f.said) || await closed(sql, userId, f, `status = 'superseded' and until >= $5`, f.said)
   || (await sql.query(`select 1 from facts where user_id = $1 and space = $2 and text_hash = $3 and status = 'archived' limit 1`, [userId, f.space, factHash(f.text)])).count > 0;
 /** For a line of our own export, which brings its history with it: what was erased, and what was closed here after that line was written. */
-export const savedFactIsGone = async (sql: Sql, userId: string, f: Place & { status: string; since: Date; createdAt: Date; sources: string[]; turns: string[] }): Promise<boolean> =>
+export const savedFactIsGone = async (sql: Sql, userId: string, f: Place & { status: string; since: Date; createdAt: Date; sources: readonly string[]; turns: readonly string[] }): Promise<boolean> =>
   await marked(sql, userId, f.text, f.since, [drawnFact(factHash(f.text)), ...f.sources.map(turnMark), ...f.turns])
   || (f.status === 'active' && closed(sql, userId, f, `status in ('archived', 'superseded') and until > $5`, f.createdAt));
 

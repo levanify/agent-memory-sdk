@@ -7,7 +7,6 @@
  * The steps: find candidates, rank them, reread the best with a reranker if there is one, choose, show.
  * No database connection is held while a model works.
  */
-import type { z } from 'zod';
 import { TRUST, trustName, type RecallItem, type RecallQuery as RecallSchema } from '../types.js';
 import { visible, type View } from './access.js';
 import { findCandidates, type Asked, type Candidate, type Found } from './candidates.js';
@@ -54,7 +53,7 @@ const READ_BEFORE = 300;
 const READ_USER = 1500;
 const READ_AGENT = 700;
 
-type Query = z.output<typeof RecallSchema>;
+type Query = typeof RecallSchema.Type;
 interface Args {
   query: Query; userId: string; view: View;
   embedder: Embedder; reranker: Reranker | null;

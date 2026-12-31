@@ -1,3 +1,4 @@
+import { Schema } from 'effect';
 import { describe, expect, it } from 'vitest';
 // @ts-expect-error The dashboard is plain browser JavaScript and ships without type declarations.
 import * as logic from '../../web/js/logic.js';
@@ -9,7 +10,7 @@ const at = (day: number, hour = 12, month = 11, year = 2026) => new Date(year, m
 
 describe('grouping memories', () => {
   it('knows every kind the server has, and the same length limit', () => {
-    expect(logic.KINDS.map((k: { kind: string }) => k.kind).sort()).toEqual([...FactKind.options].sort());
+    expect(logic.KINDS.map((k: { kind: string }) => k.kind).sort()).toEqual([...FactKind.literals].sort());
     expect(logic.MAX_FACT_CHARS).toBe(MAX_FACT_CHARS);
   });
   it('offers every platform that has hooks a key that may send conversations', () => {
@@ -125,7 +126,7 @@ describe('erasure receipts', () => {
 
 describe('connections', () => {
   it.each(['work', ' Side Project ', 'a_b-1', 'x'.repeat(40)])('accepts the space %j the way the server does', (text) => {
-    expect(SpaceName.safeParse(logic.toSpaceName(text)).success).toBe(true);
+    expect(Schema.is(Schema.toType(SpaceName))(logic.toSpaceName(text))).toBe(true);
   });
   it.each(['', '-work', 'café', 'x'.repeat(41), 'a/b'])('refuses the space %j', (text) => {
     expect(logic.toSpaceName(text)).toBeNull();

@@ -3,9 +3,7 @@
  * Agent Access here, however it ends. The report never says on which record, because a memory is its person's own.
  */
 import type { Done } from '@agent-access/client';
-import { z } from 'zod';
 import type { Memory } from '../core/engine.js';
-import { wrongInput } from '../core/problem.js';
 import { MemoryError } from '../types.js';
 
 /** What an agent can decide to do, by the names of the tools. */
@@ -29,4 +27,4 @@ export const doing = (memory: Memory, tell: (done: Pick<Done, 'action' | 'outcom
 };
 
 /** What to answer when the call was wrong or not allowed. Anything else is our failure. */
-export const refusal = (e: unknown): MemoryError | undefined => (e instanceof z.ZodError ? new MemoryError('invalid', wrongInput(e)) : e instanceof MemoryError ? e : undefined);
+export const refusal = (e: unknown): MemoryError | undefined => (e instanceof MemoryError ? e : undefined);

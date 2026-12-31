@@ -1,5 +1,4 @@
 /** Moving house: everything a person has as lines of JSON, those lines put back, and the facts as Markdown. */
-import type { z } from 'zod';
 import { FactKind, TRUST, type Fact, type FactsQuery, type ImportResult, type SavedRecord } from '../types.js';
 import { heard, wordPrefix } from './access.js';
 import type { Sql } from './db.js';
@@ -35,7 +34,7 @@ export async function* exportLines(run: Run, userId: string, muted: string[]): A
     last = rows.at(-1)!.id;
   }
   for (let last = ''; ;) {
-    const rows = (await run((sql) => sql.query<FactRow & { model: string | null; reviewed: boolean; said_at: Date | null; turns: string[] }>(
+    const rows = (await run((sql) => sql.query<FactRow & { model: string | null; reviewed: boolean; said_at: Date | null; turns: readonly string[] }>(
       `select ${FACT_COLUMNS}, f.distilled_by as model, f.reviewed_at is not null as reviewed, f.said_at,
         array(select e.source_key from fact_sources s join events e on e.user_id = s.user_id and e.id = s.event_id where s.user_id = f.user_id and s.fact_id = f.id) as turns from facts f where f.user_id = $1 and f.id > $2 and ${heard('f', 3)} order by f.id limit ${page}`, [userId, last, muted]))).rows;
     if (!rows.length) break;
@@ -45,7 +44,7 @@ export async function* exportLines(run: Run, userId: string, muted: string[]): A
 }
 
 /** Put lines of our own export back as they were. What is already here, or was erased here, is left alone. Needs `oneWriter`. */
-export async function restore(sql: Sql, user: string, records: z.output<typeof SavedRecord>[]): Promise<{ result: ImportResult; added: string[] }> {
+export async function restore(sql: Sql, user: string, records: (typeof SavedRecord.Type)[]): Promise<{ result: ImportResult; added: string[] }> {
   const result = { stored: 0, duplicates: 0, erased: 0, facts: 0 };
   const added: string[] = [];
   for (const r of records) {
@@ -92,7 +91,7 @@ export async function restore(sql: Sql, user: string, records: z.output<typeof S
 export async function exportMarkdown(list: (filter: FactsQuery) => Promise<{ facts: Fact[]; total: number }>): Promise<string> {
   const titles: Record<FactKind, string> = { preference: 'How I like agents to work', profile: 'About me', project: 'Projects', note: 'Notes' };
   const out = ['# My memory', '', `Exported ${day(new Date())}.`];
-  for (const kind of FactKind.options) {
+  for (const kind of FactKind.literals) {
     const lines: string[] = [];
     for (let offset = 0; ;) {
       const { facts, total } = await list({ status: 'active', kind, limit: 500, offset });

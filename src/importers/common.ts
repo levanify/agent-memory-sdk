@@ -4,6 +4,8 @@ import { readdir, stat } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import type { Readable } from 'node:stream';
 import * as zlib from 'node:zlib';
+import { Result } from 'effect';
+import { read } from '../input.js';
 import { EventInput, FactInput, SavedRecord } from '../types.js';
 
 export interface ImportStats {
@@ -47,6 +49,8 @@ export function skip(stats: ImportStats, reason: string, count = 1): void {
   stats.skipped[reason] = (stats.skipped[reason] ?? 0) + count;
 }
 
+const [readEvent, readFact] = [read(EventInput), read(FactInput)];
+
 /** Group items into requests. Checked here because the server rejects a whole batch for one bad record. */
 export async function* batches(items: AsyncIterable<Item>, stats: ImportStats): AsyncGenerator<ImportBatch> {
   let open = { events: [] as EventInput[], facts: [] as FactInput[] };
@@ -59,7 +63,7 @@ export async function* batches(items: AsyncIterable<Item>, stats: ImportStats): 
   };
   for await (const item of items) {
     const isEvent = 'event' in item;
-    if (!(isEvent ? EventInput.safeParse(item.event) : FactInput.safeParse(item.fact)).success) {
+    if (isEvent ? Result.isFailure(readEvent(item.event)) : Result.isFailure(readFact(item.fact))) {
       skip(stats, isEvent ? 'invalid turn' : 'invalid fact');
       continue;
     }

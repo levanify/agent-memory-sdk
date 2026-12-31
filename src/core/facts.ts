@@ -21,7 +21,7 @@ export const factVector = (userId: string, text: string, project: string | null)
 
 export interface NewFact {
   userId: string; clientId: string | null; platform: string; space: string; project: string | null; text: string; kind: FactKind; trust: number; since: Date;
-  requireActive?: boolean; replaces: string[]; sources: string[]; distilledBy: string | null;
+  requireActive?: boolean; replaces: readonly string[]; sources: readonly string[]; distilledBy: string | null;
   /** The connections nobody hears now. */
   muted: string[];
 }

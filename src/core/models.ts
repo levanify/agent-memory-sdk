@@ -7,7 +7,8 @@
  *   reranker   reads the best results again and puts them in a better order; runs on this machine (core/cross-encoder.ts)
  */
 import { spawn } from 'node:child_process';
-import { z } from 'zod';
+import { dropping } from '@agent-kit/product/effect/schema';
+import { Result, Schema } from 'effect';
 import { Problem } from './problem.js';
 
 export interface Usage { inputTokens: number; outputTokens: number }
@@ -166,17 +167,20 @@ function parseJson(text: string, usage: Usage): unknown {
 }
 
 /** What we read of each answer. Providers add fields, and imitators leave some out. */
-const AnthropicAnswer = z.object({
-  stop_reason: z.string().nullable(), content: z.array(z.object({ text: z.string().optional() })),
-  usage: z.object({ input_tokens: z.number(), output_tokens: z.number() }),
+const AnthropicAnswer = dropping({
+  stop_reason: Schema.NullOr(Schema.String), content: Schema.Array(dropping({ text: Schema.optional(Schema.String) })),
+  usage: dropping({ input_tokens: Schema.Finite, output_tokens: Schema.Finite }),
 });
-const OpenAiAnswer = z.object({
-  choices: z.array(z.object({ finish_reason: z.string().nullish(), message: z.object({ content: z.string().nullish(), refusal: z.string().nullish() }) })),
-  usage: z.object({ prompt_tokens: z.number(), completion_tokens: z.number() }).partial().nullish(),
+const maybe = <S extends Schema.Top>(of: S) => Schema.optional(Schema.NullOr(of));
+const OpenAiAnswer = dropping({
+  choices: Schema.Array(dropping({ finish_reason: maybe(Schema.String), message: dropping({ content: maybe(Schema.String), refusal: maybe(Schema.String) }) })),
+  usage: maybe(dropping({ prompt_tokens: Schema.optional(Schema.Finite), completion_tokens: Schema.optional(Schema.Finite) })),
 });
-const OpenAiVectors = z.object({ data: z.array(z.object({ index: z.number(), embedding: z.array(z.number()).min(1) })) });
+const OpenAiVectors = dropping({ data: Schema.Array(dropping({ index: Schema.Finite, embedding: Schema.mutable(Schema.Array(Schema.Finite)).check(Schema.isMinLength(1)) })) });
+/** How servers say that something went wrong. */
+const readProblem = Schema.decodeUnknownResult(dropping({ error: Schema.Union([Schema.String, dropping({ message: Schema.String })]) }));
 
-async function post<T extends z.ZodType>(url: string, headers: Record<string, string>, body: object, shape: T): Promise<z.output<T>> {
+async function post<S extends Schema.ConstraintDecoder<unknown>>(url: string, headers: Record<string, string>, body: object, shape: S): Promise<S['Type']> {
   const res = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body), signal: AbortSignal.timeout(TIMEOUT_MS) });
   if (!res.ok) {
     const problem = [`${new URL(url).host} answered ${res.status}`, (await res.text()).slice(0, 300)] as const;
@@ -185,9 +189,9 @@ async function post<T extends z.ZodType>(url: string, headers: Record<string, st
   const text = await res.text();
   let answer: unknown;
   try { answer = JSON.parse(text); } catch { /* Then it is not the shape either. */ }
-  const parsed = shape.safeParse(answer);
-  if (parsed.success) return parsed.data;
+  const parsed = Schema.decodeUnknownResult(shape)(answer);
+  if (Result.isSuccess(parsed)) return parsed.success;
   // Some servers report a problem with status 200.
-  const said = z.object({ error: z.union([z.string(), z.object({ message: z.string() }).transform((e) => e.message)]) }).safeParse(answer);
-  throw new Problem(`${new URL(url).host} gave an answer of an unknown shape`, said.success ? said.data.error.slice(0, 300) : '');
+  const said = Result.getOrUndefined(readProblem(answer))?.error;
+  throw new Problem(`${new URL(url).host} gave an answer of an unknown shape`, (typeof said === 'object' ? said.message : said ?? '').slice(0, 300));
 }

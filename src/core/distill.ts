@@ -9,7 +9,8 @@
  *  - Every fact names the turns it came from, and takes the lowest trust among them.
  */
 import { randomUUID } from 'node:crypto';
-import { z } from 'zod';
+import { dropping, inputJsonSchema, int, withDefault } from '@agent-kit/product/effect/schema';
+import { Result, Schema } from 'effect';
 import { FactKind, MAX_FACT_CHARS, TRUST } from '../types.js';
 import type { Connections } from './connections.js';
 import type { Db, Sql } from './db.js';
@@ -41,22 +42,24 @@ const unmuted = (alias: string) => `not exists (select 1 from clients c where c.
 /** When a user's pending turns are worth a call. */
 const DUE = { enoughTokens: 20_000, quietMinutes: 60, quietTokens: 2_000, longestHours: 24 };
 
-const Answer = z.object({
-  facts: z.array(z.object({
-    text: z.string(),
+const asked = {
+  facts: Schema.Array(dropping({
+    text: Schema.String,
     kind: FactKind,
-    only_this_project: z.boolean(),
-    quote: z.string(),
-    turns: z.array(z.number().int()),
-    since: z.string().nullable(),
-    replaces: z.array(z.number().int()),
+    only_this_project: Schema.Boolean,
+    quote: Schema.String,
+    turns: Schema.Array(int),
+    since: Schema.NullOr(Schema.String),
+    replaces: Schema.Array(int),
   })),
-  outdated: z.array(z.object({ old: z.number().int(), by: z.number().int() })),
-  said_again: z.array(z.number().int()),
-});
+  outdated: Schema.Array(dropping({ old: int, by: int })),
+  said_again: Schema.Array(int),
+};
+const Answer = dropping(asked);
 /** The model is asked for all of it. One that is not held to the schema, as some local ones are, may leave this out. */
-const Reading = Answer.extend({ said_again: Answer.shape.said_again.default([]) });
-const SCHEMA = (() => { const { $schema: _, ...schema } = z.toJSONSchema(Answer) as Record<string, unknown>; return strip(schema) as object; })();
+const Reading = dropping({ ...asked, said_again: asked.said_again.pipe(withDefault([])) });
+const readAnswer = Schema.decodeUnknownResult(Reading);
+export const SCHEMA = (() => { const { $schema: _, ...schema } = inputJsonSchema(Answer, { side: 'output' }) as Record<string, unknown>; return strip(schema) as object; })();
 
 /** Providers reject numeric bounds in structured output, and zod adds them to integers. */
 function strip(node: unknown): unknown {
@@ -239,12 +242,12 @@ export class DistillWorker {
     ].join('\n');
     try {
       const c = await this.complete(pass, user);
-      const parsed = Reading.safeParse(c.json);
-      if (!parsed.success) throw new UnusableAnswer('The answer did not have the agreed shape.', c);
+      const parsed = readAnswer(c.json);
+      if (Result.isFailure(parsed)) throw new UnusableAnswer('The answer did not have the agreed shape.', c);
       await this.spent(userId, c);
       pass.worked = true;
       await this.db.admin.query(`update distilling set lease_until = now() + make_interval(secs => $3) where user_id = $1 and lease = $2`, [userId, lease, LEASE_SECONDS]);
-      return await this.save(userId, lease, batch, parsed.data);
+      return await this.save(userId, lease, batch, parsed.success);
     } catch (e) {
       if (!(e instanceof UnusableAnswer || e instanceof RejectedInput)) throw e;
       if (e instanceof UnusableAnswer) await this.spent(userId, e);
@@ -267,7 +270,7 @@ export class DistillWorker {
   }
 
   /** Facts and "this was read" are saved together, or not at all. */
-  private async save(userId: string, lease: string, batch: Batch, answer: z.infer<typeof Answer>): Promise<DistillResult> {
+  private async save(userId: string, lease: string, batch: Batch, answer: typeof Answer.Type): Promise<DistillResult> {
     const held = await this.db.admin.query('select 1 from distilling where user_id = $1 and lease = $2 and lease_until > now()', [userId, lease]);
     if (!held.count) throw new Problem('Took too long, and another worker took over.');
     return this.db.asUser(userId, async (sql) => {

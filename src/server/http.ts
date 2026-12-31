@@ -7,9 +7,11 @@ import { Hono, type Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { HTTPException } from 'hono/http-exception';
 import { matchedRoutes } from 'hono/route';
-import { z } from 'zod';
-import { type Connecting, type Me, BriefQuery, ClientChange, EventInput, FactChange, FactInput, FactsQuery, ImportInput, MemoryError, PageQuery, RecallQuery, SessionsQuery } from '../types.js';
-import { forLog, forPerson, SORRY, wrongInput } from '../core/problem.js';
+import { Schema } from 'effect';
+import { dropping } from '@agent-kit/product/effect/schema';
+import { type Connecting, type Me, BriefQuery, ClientChange, EventInput, FactChange, FactInput, FactsQuery, ImportInput, MemoryError, Page, RecallQuery, SessionsQuery } from '../types.js';
+import { readOrThrow } from '../input.js';
+import { forLog, forPerson, SORRY } from '../core/problem.js';
 import type { Service } from '../core/service.js';
 import { VERSION } from '../version.js';
 import { callers, type Found } from './callers.js';
@@ -34,7 +36,10 @@ const MAX_WAITING = 60;
 
 type Env = { Variables: Found };
 
-const SessionRef = PageQuery.extend({ platform: z.string().min(1), session: z.string().min(1) });
+const Name = Schema.String.check(Schema.isMinCodePoints(1));
+const SessionRef = dropping({ ...Page, platform: Name, session: Name });
+const Turns = dropping({ events: Schema.Array(EventInput).check(Schema.isMinLength(1), Schema.isMaxLength(100)) });
+type Readable = Schema.ConstraintDecoder<unknown>;
 
 export async function createApp(o: HttpOptions): Promise<Hono<Env>> {
   const { service, people, log = () => {} } = o;
@@ -46,7 +51,6 @@ export async function createApp(o: HttpOptions): Promise<Hono<Env>> {
   app.onError((e, c) => {
     if (e instanceof MemoryError) return c.json({ error: { code: e.code, message: e.message } }, STATUS[e.code]);
     if (e instanceof AccessError) return c.json({ error: { code: e.code, message: e.message } }, e.status);
-    if (e instanceof z.ZodError) return c.json({ error: { code: 'invalid', message: wrongInput(e) } }, 400);
     if (e instanceof HTTPException) return c.json({ error: { code: 'invalid', message: e.message || 'Bad request' } }, e.status);
     // The pattern of the address, because an address can hold what somebody typed.
     log(`${c.req.method} ${matchedRoutes(c).findLast((r) => !r.path.includes('*'))?.path ?? '(other)'} failed: ${forLog(e)}`);
@@ -109,8 +113,8 @@ export async function createApp(o: HttpOptions): Promise<Hono<Env>> {
     if (c.var.who.role !== 'owner') throw new MemoryError('forbidden', 'Only the user can do this, from the dashboard or the command line.');
     return c.var.who;
   };
-  const query = <T extends z.ZodType>(c: Context, schema: T): z.output<T> => schema.parse(c.req.query());
-  const body = async <T extends z.ZodType>(c: Context, schema: T): Promise<z.output<T>> => schema.parse(await c.req.json().catch(() => { throw new MemoryError('invalid', 'The body must be JSON.'); }));
+  const query = <S extends Readable>(c: Context, schema: S): S['Type'] => readOrThrow(schema)(c.req.query());
+  const body = async <S extends Readable>(c: Context, schema: S): Promise<S['Type']> => readOrThrow(schema)(await c.req.json().catch(() => { throw new MemoryError('invalid', 'The body must be JSON.'); }));
 
   app.get('/v1/me', (c) => {
     const { who: { role, channel, scopes, clientId, platform }, identity, whose } = c.var;
@@ -120,7 +124,7 @@ export async function createApp(o: HttpOptions): Promise<Hono<Env>> {
     } satisfies Me);
   });
   app.get('/v1/connecting', async (c) => { owner(c); return c.json(await people.connecting(c.var.identity) satisfies Connecting); });
-  app.post('/v1/events', (c) => c.var.act(UNTOLD, async (m) => c.json(await m.ingest((await body(c, z.object({ events: z.array(EventInput).min(1).max(100) }))).events))));
+  app.post('/v1/events', (c) => c.var.act(UNTOLD, async (m) => c.json(await m.ingest((await body(c, Turns)).events))));
   app.get('/v1/brief', (c) => c.var.act('recall', async (m) => c.json(await m.brief(query(c, BriefQuery)))));
   app.post('/v1/recall', (c) => c.var.act('recall', async (m) => c.json(await m.recall(await body(c, RecallQuery)))));
   app.get('/v1/items/:id', (c) => c.var.act('recall', async (m) => c.json(await m.open(c.req.param('id')))));

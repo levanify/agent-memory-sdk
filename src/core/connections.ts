@@ -1,5 +1,6 @@
 /** Memories, and the agents connected to each. Runs before a request's user is known, so as the database owner. */
 import { randomUUID } from 'node:crypto';
+import { readOrThrow } from '../input.js';
 import { ClientChange, DEFAULT_SPACE, MemoryError, type Channel, type Client, type Role, type Scope } from '../types.js';
 import type { Db } from './db.js';
 import { oneWriter } from './facts.js';
@@ -35,6 +36,8 @@ const toClient = (r: ClientRow): Client => ({
 
 const LAST_SEEN_EVERY_MS = 60_000;
 
+const readClientChange = readOrThrow(ClientChange);
+
 export class Connections {
   constructor(private readonly db: Db) {}
 
@@ -66,7 +69,7 @@ export class Connections {
   }
 
   async update(userId: string, id: string, input: ClientChange): Promise<Client> {
-    const change = ClientChange.parse(input);
+    const change = readClientChange(input);
     const { rows } = await this.db.admin.query<ClientRow>(
       `update clients set name = coalesce($3, name), write_space = coalesce($4, write_space), read_spaces = coalesce($5::text[], read_spaces),
          muted_at = case when $6::boolean is null then muted_at when $6 then coalesce(muted_at, now()) else null end

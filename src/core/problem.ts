@@ -4,7 +4,6 @@
  * words, or only the kind of error and where it happened.
  */
 import { AccessError } from '@agent-access/client';
-import type { z } from 'zod';
 import { MemoryError } from '../types.js';
 
 export class Problem extends Error {
@@ -34,6 +33,3 @@ function kindOf(e: unknown): string {
   const code = 'code' in e && /^\w{1,40}$/.test(String(e.code)) ? ` ${String(e.code)}` : '';
   return `${e.name}${code}${e.cause === undefined ? '' : `, ${kindOf(e.cause)}`}`;
 }
-
-/** What is wrong with something that was sent. It names fields, and never what was in them. */
-export const wrongInput = (e: z.ZodError): string => e.issues.map((i) => `${i.path.join('.') || 'body'}: ${i.message}`).join('; ');

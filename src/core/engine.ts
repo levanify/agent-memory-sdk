@@ -13,6 +13,7 @@ import type { Principal } from './connections.js';
 import type { Db, Sql } from './db.js';
 import { closeFacts, factVector, insertFact, newId, oneWriter } from './facts.js';
 import { SAME_WORDS, factIsGone, mark, markFacts, markSession, turnIsGone } from './gone.js';
+import { readOrThrow } from '../input.js';
 import { embedRows } from './meaning.js';
 import type { Embedder, Reranker } from './models.js';
 import { EVENT_COLUMNS, FACT_COLUMNS, MAX_ASSISTANT_CHARS, MAX_USER_CHARS, toEvent, toFact, type EventRow, type FactRow } from './records.js';
@@ -20,6 +21,11 @@ import { search } from './search.js';
 import { clean, day, estimateTokens, factHash, factText, hashText, oneLine, toVector, wrap } from './text.js';
 import { exportLines, exportMarkdown, restore } from './transfer.js';
 
+/** What callers send, as it is meant. A wrong call is refused before anything happens. */
+const taken = {
+  EventInput: readOrThrow(EventInput), FactInput: readOrThrow(FactInput), FactChange: readOrThrow(FactChange),
+  BriefQuery: readOrThrow(BriefQuery), RecallQuery: readOrThrow(RecallQuery), SavedRecord: readOrThrow(SavedRecord),
+};
 const RECENT_SESSIONS = 5;
 /** The brief looks no further back than this for them, so a long history does not slow each start. */
 const RECENT_TURNS = 2000;
@@ -76,10 +82,10 @@ export class Memory {
   // -- writing
 
   /** Store finished turns. No model runs here; a turn is searchable as soon as this returns. */
-  async ingest(input: EventInput[], imported?: { platform: string; space?: string | undefined }): Promise<IngestResult> {
+  async ingest(input: readonly EventInput[], imported?: { platform: string; space?: string | undefined }): Promise<IngestResult> {
     if (imported) this.mustBeOwner();
     if (this.who.channel === 'mcp') throw new MemoryError('forbidden', 'This connection can save facts, not whole conversations.');
-    const events = input.map((e) => EventInput.parse(e));
+    const events = input.map((e) => taken.EventInput(e));
     const result: IngestResult = { stored: 0, duplicates: 0, erased: 0 };
     await this.write(async (sql) => {
       const stored: string[] = [];
@@ -133,7 +139,7 @@ export class Memory {
   /** Save one stated fact, at once and without a model. */
   async remember(input: FactInput, imported?: { platform: string; space?: string | undefined }): Promise<Fact> {
     if (imported) this.mustBeOwner();
-    const f = FactInput.parse(input);
+    const f = taken.FactInput(input);
     const trust = imported || !this.owner ? TRUST.agent : TRUST.confirmed;
     const view = await this.seen();
     // Whoever cannot read here learns from the answer only what they sent.
@@ -181,7 +187,7 @@ export class Memory {
   /** The user edits, confirms, restores or archives a fact. */
   async revise(id: string, input: FactChange): Promise<Fact> {
     this.mustBeOwner();
-    const change = FactChange.parse(input);
+    const change = taken.FactChange(input);
     if (change.status === 'archived') return this.archive(id);
     const view = await this.seen();
     return this.write(async (sql) => {
@@ -230,7 +236,7 @@ export class Memory {
    */
   /** `named` puts the id before each fact, for an agent that may go on to open, replace or forget one. */
   async brief(input: BriefQuery = {}, named = false): Promise<BriefResult> {
-    const q = BriefQuery.parse(input);
+    const q = taken.BriefQuery(input);
     const view = await this.reading();
     return this.run(async (sql) => {
       const facts = (await sql.query<FactRow>(
@@ -261,7 +267,7 @@ export class Memory {
   }
 
   async recall(input: RecallQuery): Promise<RecallResult> {
-    const q = RecallQuery.parse(input);
+    const q = taken.RecallQuery(input);
     const view = await this.reading();
     const { items, ids } = await search({ query: q, userId: this.who.userId, view, ...this.models, run: (work) => this.run(work) });
     if (ids.length) await this.run((sql) => this.shown(sql, ids));
@@ -404,9 +410,9 @@ export class Memory {
     this.mustBeOwner();
     yield* exportLines((work) => this.run(work), this.who.userId, (await this.seen()).muted);
   }
-  async restore(input: SavedRecord[]): Promise<ImportResult> {
+  async restore(input: readonly SavedRecord[]): Promise<ImportResult> {
     this.mustBeOwner();
-    const records = input.map((r) => SavedRecord.parse(r));
+    const records = input.map((r) => taken.SavedRecord(r));
     return this.write(async (sql) => {
       const { result, added } = await restore(sql, this.who.userId, records);
       if (added.length) await this.audit(sql, 'import', added);
