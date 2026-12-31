@@ -146,6 +146,11 @@
       "holds": "histories of other programs"
     },
     {
+      "path": "src/importers/run.ts",
+      "kind": "start",
+      "holds": "the importers with promises, for the command line"
+    },
+    {
       "path": "src/cli/",
       "kind": "client",
       "holds": "the server on this computer: its files, start and stop"

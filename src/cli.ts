@@ -201,17 +201,17 @@ async function main(): Promise<void> {
     }
 
     case 'import': {
-      const [{ importers, detectImporter, IMPORTERS, newStats }, { Effect, Stream }] = await Promise.all([import('./importers/index.js'), import('effect')]);
+      const { detect, IMPORTERS, newStats, read } = await import('./importers/run.js');
       const given = need(args[0], 'What should be imported? A file, a folder, or: claude-code, codex.');
       const folders: Record<string, string> = { 'claude-code': join(env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude'), 'projects'), codex: join(env.CODEX_HOME || join(homedir(), '.codex'), 'sessions') };
       const path = folders[given] ?? given;
-      const kind = flags.from ?? (folders[given] ? given : await Effect.runPromise(detectImporter(path)));
+      const kind = flags.from ?? (folders[given] ? given : await detect(path));
       const name = IMPORTERS.find((each) => each === kind);
       if (!name) throw new Error(`Cannot tell what this is. Say it with --from: ${IMPORTERS.join(', ')}.`);
       const c = flags['dry-run'] ? null : await client(60_000);
       const stats = newStats();
       const total = { stored: 0, duplicates: 0, erased: 0, facts: 0 };
-      for await (const batch of Stream.toAsyncIterable(importers[name].read(path, { stats }))) {
+      for await (const batch of read(name, path, { stats })) {
         const r = await c?.import({ platform: name, space: flags.space, events: batch.events, facts: batch.facts, records: batch.records });
         if (r) for (const k of ['stored', 'duplicates', 'erased', 'facts'] as const) total[k] += r[k];
         if (process.stderr.isTTY) process.stderr.write(`\r${stats.events} turns, ${stats.facts} facts read`);

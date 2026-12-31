@@ -1,6 +1,6 @@
 /** Everything a running server needs, wired together, plus the one background loop. */
 import { Database } from '@agent-kit/database/effect';
-import { Context, Effect, Fiber, FiberSet, Layer, Schedule } from 'effect';
+import { Clock, Context, Effect, Fiber, FiberSet, Layer, Schedule } from 'effect';
 import { DEFAULT_MONTHLY_TOKENS, DEFAULT_PRICE } from '../settings.js';
 import type { Stats } from '../types.js';
 import { settleAll, type Principal } from './connections.js';
@@ -33,6 +33,8 @@ const USERS_AT_ONCE = 4;
 const make = Effect.fnUntraced(function* ({ distiller = undefined, embedder = builtIn, reranker = undefined, people, ...options }: MemoriesOptions) {
   const db = yield* Database;
   const here = Effect.provideService(Database, db);
+  /** Of whoever opened this. Inside another program it does not keep that alive for the next round. */
+  const clock = yield* Clock.Clock;
   const limits: DistillOptions = { people, price: options.price ?? DEFAULT_PRICE, monthlyTokenLimit: options.monthlyTokenLimit === undefined ? DEFAULT_MONTHLY_TOKENS : options.monthlyTokenLimit };
   // Vectors from different models cannot be compared, so a change of model starts them over.
   for (const table of ['events', 'facts']) yield* admin.query(`update ${table} set embedding = null, embedding_model = null where embedding_model <> $1`, [embedder.name]);
@@ -69,7 +71,7 @@ const make = Effect.fnUntraced(function* ({ distiller = undefined, embedder = bu
     /** One round of the background work. Any number of processes may do this at once; the database keeps them apart. */
     tick,
     /** Round after round, at once and then every minute: after an upgrade there may be a whole history to give vectors to. */
-    work: orLogged('background work failed', finish(tick)).pipe(Effect.repeat(Schedule.windowed(TICK))),
+    work: orLogged('background work failed', finish(tick)).pipe(Effect.repeat(Schedule.windowed(TICK)), Effect.provideService(Clock.Clock, clock)),
     embedPending, finish,
     stats: (userId: string) => stats(userId, { distiller, embedder, reranker, monthlyTokenLimit: limits.monthlyTokenLimit }).pipe(here),
   };

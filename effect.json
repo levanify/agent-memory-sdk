@@ -85,6 +85,7 @@
               "src/core/cross-encoder-process.ts",
               "src/server/main.ts",
               "src/adapters/hook.ts",
+              "src/importers/run.ts",
               "src/cli/local.ts",
               "src/cli.ts"
             ],

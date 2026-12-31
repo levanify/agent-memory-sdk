@@ -51,6 +51,7 @@ or option without a present need.
 | `src/adapters/` | client | the programs that memory connects to: their settings files and hooks |
 | `src/adapters/hook.ts` | start | the program that a host starts at every prompt |
 | `src/importers/` | client | histories of other programs |
+| `src/importers/run.ts` | start | the importers with promises, for the command line |
 | `src/cli/` | client | the server on this computer: its files, start and stop |
 | `src/cli/local.ts` | start | starts and stops the server on this computer |
 | `src/cli.ts` | start | the command line |
