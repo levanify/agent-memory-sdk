@@ -23,7 +23,7 @@ import { drawnIsGone } from './gone.js';
 import { EVENT_COLUMNS, type EventRow } from './records.js';
 import type { Completion, Distils, Usage } from './models.js';
 import { mutedIn } from './muting.js';
-import { forLater, type ModelFailure, Problem, type RejectedInput, UnusableAnswer } from './problem.js';
+import { forLater, type ModelFailure, orLogged, Problem, type RejectedInput, UnusableAnswer } from './problem.js';
 import { clip, dateAt, day, estimateTokens, words } from './text.js';
 import { mayOpen, type Directory, type Whose } from './whose.js';
 
@@ -128,9 +128,6 @@ export const due = (limit = 100) => Effect.map(admin.query<{ user_id: string }>(
 
 const dateOf = (text: string | null): Date | null => (text && !Number.isNaN(Date.parse(text)) ? dateAt(Date.parse(text)) : null);
 
-/** A call to Agent Access that got a no, or no answer. */
-const ACCESS_FAILURES = ['AccessRefused', 'AccessUnreachable'] as const;
-
 const spent = (userId: string, usage: Usage) => admin.query(
   `insert into model_usage (user_id, month, calls, input_tokens, output_tokens) values ($1, date_trunc('month', now())::date, 1, $2, $3)
    on conflict (user_id, month) do update set calls = model_usage.calls + 1, input_tokens = model_usage.input_tokens + excluded.input_tokens, output_tokens = model_usage.output_tokens + excluded.output_tokens`,
@@ -183,9 +180,10 @@ export const distil = (model: Distils, { people, price, monthlyTokenLimit }: Dis
     const most = cost({ inputTokens: estimateTokens(SYSTEM + JSON.stringify(SCHEMA) + user), outputTokens: LONG_ANSWER });
     if (!credits || organization === null || most === 0) return ask;
     // Safe to send twice. If it never arrives, the credits are free again soon, and the answer is not thrown away for it.
+    // Whatever is wrong is only logged: a program may bring credits of its own, and those fail in ways that we know nothing of.
     const settle = (id: string, used: number) => {
-      const once = credits.settle({ id, credits: used });
-      return once.pipe(Effect.catchTag(ACCESS_FAILURES, () => once), Effect.catchTag(ACCESS_FAILURES, () => Effect.void));
+      const once = orLogged('credits for a model could not be settled', Effect.as(credits.settle({ id, credits: used }), true));
+      return Effect.flatMap(once, (isSettled) => (isSettled ? Effect.void : Effect.asVoid(once)));
     };
     return Effect.acquireUseRelease(
       credits.reserve({ organization, person, reference: `${pass.lease}-${++pass.calls}`, what: model.name, credits: most, minutes: HOLD_MINUTES }),
