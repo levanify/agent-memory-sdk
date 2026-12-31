@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { Clock, Effect } from 'effect';
 import { Forbidden, NotFound } from '../errors.js';
 import { read } from '../input.js';
-import { ClientChange, DEFAULT_SPACE, type Channel, type Client, type Role, type Scope } from '../types.js';
+import { ClientChange, DEFAULT_SPACE, type Channel, type Client, type Given, type Role, type Scope } from '../types.js';
 import { admin, asUser, oneWriter } from './db.js';
 import { mutedIn, settleMuted } from './muting.js';
 import type { Whose } from './whose.js';
@@ -81,7 +81,7 @@ export const whose = (userId: string) => Effect.map(admin.query<Whose>('select p
 export const list = (userId: string) =>
   Effect.map(admin.query<ClientRow>('select * from clients where user_id = $1 and agent is not null order by created_at', [userId]), ({ rows }) => rows.map(toClient));
 
-export const update = Effect.fn('Connections.update')(function* (userId: string, id: string, input: ClientChange) {
+export const update = Effect.fn('Connections.update')(function* (userId: string, id: string, input: Given<ClientChange>) {
   const change = yield* Effect.fromResult(readClientChange(input));
   const row = (yield* admin.query<ClientRow>(
     `update clients set name = coalesce($3, name), write_space = coalesce($4, write_space), read_spaces = coalesce($5::text[], read_spaces),

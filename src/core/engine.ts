@@ -4,7 +4,7 @@
  * connections are muted.
  */
 import {
-  BriefQuery, EventInput, FactChange, FactInput, RecallQuery, SavedRecord, TRUST, trustName,
+  BriefQuery, EventInput, FactChange, FactInput, RecallQuery, SavedRecord, TRUST, trustName, type Given,
   type BriefResult, type ErasureReceipt, type Fact, type FactsQuery, type IngestResult, type Item,
   type PageQuery, type RecallResult, type Scope, type SessionsQuery, type SessionSummary,
 } from '../types.js';
@@ -69,7 +69,7 @@ export function memoryOf(db: Database['Service'], models: Models, who: Principal
   // -- writing
 
   /** Store finished turns. No model runs here; a turn is searchable as soon as this returns. */
-  const ingest = Effect.fn('Memory.ingest')(function* (input: readonly EventInput[], imported?: { platform: string; space?: string | undefined }) {
+  const ingest = Effect.fn('Memory.ingest')(function* (input: Given<EventInput[]>, imported?: { platform: string; space?: string | undefined }) {
     if (imported) yield* mustBeOwner;
     if (who.channel === 'mcp') return yield* new Forbidden({ message: 'This connection can save facts, not whole conversations.' });
     const events = yield* Effect.forEach(input, taken.EventInput, { concurrency: 1 });
@@ -125,7 +125,7 @@ export function memoryOf(db: Database['Service'], models: Models, who: Principal
   });
 
   /** Save one stated fact, at once and without a model. */
-  const remember = Effect.fn('Memory.remember')(function* (input: FactInput, imported?: { platform: string; space?: string | undefined }) {
+  const remember = Effect.fn('Memory.remember')(function* (input: Given<FactInput>, imported?: { platform: string; space?: string | undefined }) {
     if (imported) yield* mustBeOwner;
     const f = yield* taken.FactInput(input);
     const trust = imported || !isOwner ? TRUST.agent : TRUST.confirmed;
@@ -256,7 +256,7 @@ export function memoryOf(db: Database['Service'], models: Models, who: Principal
     }));
   });
 
-  const recall = Effect.fn('Memory.recall')(function* (input: RecallQuery) {
+  const recall = Effect.fn('Memory.recall')(function* (input: Given<RecallQuery>) {
     const q = yield* taken.RecallQuery(input);
     const view = yield* reading;
     const { items, ids } = yield* search({ query: q, userId: who.userId, view, models }).pipe(here);
@@ -403,7 +403,7 @@ export function memoryOf(db: Database['Service'], models: Models, who: Principal
     yield* mustBeOwner;
     return Stream.provideService(yield* linesOf(who.userId, (yield* seen).muted), Database, db);
   }).pipe(here);
-  const restore = Effect.fn('Memory.restore')(function* (input: readonly SavedRecord[]) {
+  const restore = Effect.fn('Memory.restore')(function* (input: Given<SavedRecord[]>) {
     yield* mustBeOwner;
     const records = yield* Effect.forEach(input, taken.SavedRecord, { concurrency: 1 });
     return yield* write(Effect.gen(function* () {

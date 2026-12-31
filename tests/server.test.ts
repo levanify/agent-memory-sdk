@@ -8,7 +8,7 @@ import { webHandler } from '@agent-kit/product/effect';
 import { Context, Effect, Layer } from 'effect';
 import { expect, it } from 'vitest';
 import { MemoryClient } from '../src/client/index.js';
-import { databaseAt, logTo, Memories, memoryApp, modelsFrom, readProviders, SCOPES } from '../src/effect.js';
+import { connections, databaseAt, logTo, Memories, memoryApp, modelsFrom, readProviders, SCOPES } from '../src/effect.js';
 import { createApp, Service } from '../src/server/index.js';
 import { fact, origin } from './helpers.js';
 
@@ -40,9 +40,14 @@ it('a program that is written with Effect can have it inside too', async () => {
   const { cookie } = people.person('Ada');
   const log: string[] = [];
   const program = Effect.gen(function* () {
-    const { distiller } = yield* modelsFrom({ llm: 'command:none' }, yield* readProviders({}));
+    const { distiller } = yield* modelsFrom({ llm: 'command:none' }, readProviders({}));
     const memories = yield* Layer.build(Memories.layer({ people: yield* People, distiller }));
-    expect(Context.get(memories, Memories).canDistil).toBe(true);
+    const all = Context.get(memories, Memories);
+    expect(all.canDistil).toBe(true);
+    // Without HTTP too.
+    const own = all.memory(yield* connections.forPerson({ person: 'ben', organization: null }));
+    yield* own.remember({ text: 'Lives on a canal boat' });
+    expect((yield* own.recall({ query: 'canal boat' })).items).toHaveLength(1);
     const answer = yield* webHandler(yield* memoryApp({ origin, webDir: 'web' })).pipe(Effect.provide(memories));
     const ada = new MemoryClient({ url: origin, session: cookie, fetch: (url, init) => answer(new Request(url, init)) });
     yield* Effect.promise(() => ada.remember({ text: 'Lives in a lighthouse' }));

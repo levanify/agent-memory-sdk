@@ -1,6 +1,6 @@
 /** Moving house: everything a person has as lines of JSON, those lines put back, and the facts as Markdown. */
 import { DateTime, Effect, Option, Stream } from 'effect';
-import { FactKind, TRUST, type Fact, type FactsQuery, type SavedRecord } from '../types.js';
+import { FactKind, TRUST, type Fact, type FactsQuery, type Given, type SavedRecord } from '../types.js';
 import { heard, wordPrefix } from './access.js';
 import { asUser, query } from './db.js';
 import { factVector } from './facts.js';
@@ -33,7 +33,7 @@ export const exportLines = Effect.fnUntraced(function* (userId: string, muted: s
   const facts = paged((last) => run(query<FactRow & { model: string | null; reviewed: boolean; said_at: Date | null; turns: readonly string[] }>(
     `select ${FACT_COLUMNS}, f.distilled_by as model, f.reviewed_at is not null as reviewed, f.said_at,
       array(select e.source_key from fact_sources s join events e on e.user_id = s.user_id and e.id = s.event_id where s.user_id = f.user_id and s.fact_id = f.id) as turns from facts f where f.user_id = $1 and f.id > $2 and ${heard('f', 3)} order by f.id limit ${PAGE}`, [userId, last, muted])),
-  (r) => r.id, (r) => ({ type: 'fact', ...toFact(r), turns: r.turns, model: r.model, reviewed: r.reviewed, saidAt: r.said_at } satisfies SavedRecord));
+  (r) => r.id, (r) => ({ type: 'fact', ...toFact(r), turns: r.turns, model: r.model, reviewed: r.reviewed, saidAt: r.said_at } satisfies Given<SavedRecord>));
   const [first, next] = yield* erased('');
   return Stream.make(head, ...first).pipe(
     Stream.concat(Option.match(next, { onNone: () => Stream.empty, onSome: (last) => Stream.paginate(last, erased) })),

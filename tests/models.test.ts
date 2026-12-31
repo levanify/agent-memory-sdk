@@ -1,7 +1,7 @@
 /** The two provider formats, against a stand-in for the network. */
 import { afterEach, expect, it, vi } from 'vitest';
 import { Effect, Result } from 'effect';
-import { distillerFrom, embedderFrom } from '../src/core/models.js';
+import { distillerFrom, embedderFrom, modelsFrom } from '../src/core/models.js';
 import { readProviders } from '../src/settings.js';
 
 const asked: { url: string; headers: Record<string, string>; body: any }[] = [];
@@ -13,8 +13,8 @@ function answer(body: unknown, status = 200) {
   });
 }
 afterEach(() => { vi.unstubAllGlobals(); });
-const complete = (spec: string, env: Record<string, string>, input: typeof ask) => Effect.runPromise(Effect.flatMap(readProviders(env), (providers) => Result.getOrThrow(distillerFrom(spec, providers)).complete(input)));
-const embed = (spec: string, env: Record<string, string>, texts: string[]) => Effect.runPromise(Effect.flatMap(readProviders(env), (providers) => Result.getOrThrow(embedderFrom(spec, providers)).embed(texts)));
+const complete = (spec: string, env: Record<string, string>, input: typeof ask) => Effect.runPromise(Result.getOrThrow(distillerFrom(spec, readProviders(env))).complete(input));
+const embed = (spec: string, env: Record<string, string>, texts: string[]) => Effect.runPromise(Result.getOrThrow(embedderFrom(spec, readProviders(env))).embed(texts));
 const ask = { system: 'Be brief', user: 'Hello', schema: { type: 'object' } };
 
 it('speaks to Anthropic', async () => {
@@ -48,4 +48,16 @@ it('sends nobody\'s words to a public provider without a key: the address of a l
     () => complete('anthropic/m', {}, ask),
   ]) await expect(work()).rejects.toThrow(/_API_KEY/);
   expect(asked).toEqual([]);
+});
+
+it('uses the key as it is now, so a program can renew it while memory runs inside', async () => {
+  answer({ choices: [{ finish_reason: 'stop', message: { content: '{}' } }], data: [{ index: 0, embedding: [1] }] });
+  const env: Record<string, string> = { OPENAI_API_KEY: 'first' };
+  const { distiller, embedder } = await Effect.runPromise(modelsFrom({ llm: 'openai/m', embed: 'openai/e' }, readProviders(env)));
+  for (const key of ['first', 'renewed']) {
+    env.OPENAI_API_KEY = key;
+    await Effect.runPromise(distiller!.complete(ask));
+    await Effect.runPromise(embedder!.embed(['a']));
+  }
+  expect(asked.map((x) => x.headers.authorization)).toEqual(['Bearer first', 'Bearer first', 'Bearer renewed', 'Bearer renewed']);
 });

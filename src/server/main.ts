@@ -34,7 +34,7 @@ export const peopleOf = ({ people, origin }: Pick<ServerSettings, 'people' | 'or
 
 /** Everything behind the port. */
 const memories = (s: ServerSettings, env: NodeJS.ProcessEnv) => Layer.unwrap(Effect.gen(function* () {
-  const { distiller, embedder } = yield* modelsFrom(s, yield* readProviders(env));
+  const { distiller, embedder } = yield* modelsFrom(s, readProviders(env));
   const people = yield* People;
   const reranker = s.rerankFolder ? yield* crossEncoder({ folder: s.rerankFolder, environment: env }) : undefined;
   return Memories.layer({ people, distiller, embedder, reranker, monthlyTokenLimit: s.monthlyTokenLimit, price: s.price });

@@ -1,4 +1,4 @@
-/** Every setting of the server, read once when it starts. See docs/self-hosting.md. What it cannot use it refuses, and never guesses at. */
+/** Every setting of the server, read once when it starts, but for what reaches a model. See docs/self-hosting.md. What it cannot use it refuses, and never guesses at. */
 import { settings } from '@agent-kit/product/effect';
 import { Config, Effect, Option, Redacted, Result, Schema } from 'effect';
 import { WHO_DECIDES } from './server/who-decides.js';
@@ -25,8 +25,9 @@ export interface Providers {
 }
 const provider = (name: string) => Config.all({ url: text(`${name}_BASE_URL`), key: secret(`${name}_API_KEY`) });
 const readProviderSettings = settings({ anthropic: provider('ANTHROPIC'), openai: provider('OPENAI'), embeddings: provider('OPENAI_EMBED') });
+/** Read again for each call of a model, so that a program can renew a key while it runs. */
 export const readProviders = (env: NodeJS.ProcessEnv = process.env) =>
-  Effect.map(readProviderSettings(env), (read) => ({ ...read, environment: env }));
+  Effect.suspend(() => Effect.map(readProviderSettings(env), (read): Providers => ({ ...read, environment: env })));
 
 export interface ServerSettings {
   readonly database: string;

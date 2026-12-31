@@ -58,7 +58,9 @@ const WhenOrNull = Schema.Unknown.pipe(Schema.decodeTo(Schema.NullOr(Day),
 
 const optional = Schema.optional;
 /** What a caller writes down: an object that they may build step by step, without room for fields of other names. */
-type Plain<T> = T extends Date ? T : T extends readonly (infer Item)[] ? readonly Plain<Item>[] : T extends object ? { -readonly [Key in keyof T as string extends Key ? never : Key]: Plain<T[Key]> } : T;
+type Plain<T> = T extends Date ? T : T extends readonly (infer Item)[] ? Plain<Item>[] : T extends object ? { -readonly [Key in keyof T as string extends Key ? never : Key]: Plain<T[Key]> } : T;
+/** The same for whoever only reads it, so that it may also be something that nobody may change. */
+export type Given<T> = T extends Date ? T : T extends readonly (infer Item)[] ? readonly Given<Item>[] : T extends object ? { readonly [Key in keyof T]: Given<T[Key]> } : T;
 export const EventInput = dropping({
   /** Which conversation this turn belongs to, as the platform names it. */
   session: Id,

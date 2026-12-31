@@ -11,7 +11,7 @@
 import { spawn } from 'node:child_process';
 import { dropping } from '@agent-kit/product/effect/schema';
 import { Effect, Redacted, Result, Schema } from 'effect';
-import type { Provider, Providers } from '../settings.js';
+import type { Provider, readProviders } from '../settings.js';
 import { failure, MODEL_FAILURES, type ModelFailure, Problem, RejectedInput, UnusableAnswer } from './problem.js';
 
 export interface Usage { inputTokens: number; outputTokens: number }
@@ -46,12 +46,17 @@ export const bring = {
     name: given.name, complete: (input) => Effect.tryPromise({ try: () => given.complete(input), catch: (e) => failure(given.name, e) }),
   }),
   embedder: (given: Embedder): Embeds => ({
-    name: given.name, instant: given.instant === true, embed: (texts) => Effect.tryPromise({ try: () => given.embed(texts), catch: (e) => failure(given.name, e) }),
+    name: given.name, instant: given.instant === true, embed: (texts) => Effect.tryPromise({ try: () => given.embed(texts), catch: (e) => failure(given.name, e) }).pipe(
+      Effect.filterOrFail(Array.isArray, () => new Problem({ ours: `${given.name} answered no list.` }))),
   }),
   reranker: (given: Reranker): Rereads => ({
     name: given.name, isReady: () => given.ready, score: (question, passages) => Effect.tryPromise({ try: () => given.score(question, passages), catch: (e) => failure(given.name, e) }).pipe(Effect.catchTag(MODEL_FAILURES, () => Effect.succeed(null))),
   }),
 };
+
+/** Settings that cannot be used are one more way in which a model fails. */
+const asProviders = (settings: ReturnType<typeof readProviders>) => Effect.mapError(settings, ({ message }) => new Problem({ ours: message }));
+type AsProviders = ReturnType<typeof asProviders>;
 
 const MAX_OUTPUT = 8000;
 const TIMEOUT_MS = 180_000;
@@ -61,23 +66,25 @@ const TIMEOUT_MS = 180_000;
  * Azure, Ollama, vLLM, OpenRouter, Gemini, Bedrock), or `command:<program and arguments>`, which
  * gets the prompt on stdin. That last one lets a laptop reuse a signed-in CLI: `command:claude -p --model haiku`.
  */
-export function distillerFrom(spec: string, providers: Providers): Result.Result<Distils, UnknownModel> {
-  if (spec.startsWith('command:')) return Result.succeed(command(spec.slice('command:'.length).trim(), providers.environment));
+export function distillerFrom(spec: string, settings: ReturnType<typeof readProviders>): Result.Result<Distils, UnknownModel> {
+  const providers = asProviders(settings);
+  if (spec.startsWith('command:')) return Result.succeed(command(spec.slice('command:'.length).trim(), providers));
   const [provider, model] = split(spec);
-  if (provider === 'anthropic') return Result.succeed(anthropic(model, providers.anthropic));
-  if (provider === 'openai') return Result.succeed(openai(model, providers.openai));
+  if (provider === 'anthropic') return Result.succeed(anthropic(model, providers));
+  if (provider === 'openai') return Result.succeed(openai(model, providers));
   return Result.fail(new UnknownModel({ message: `Unknown model "${spec}". Use anthropic/<model>, openai/<model> or command:<program>.` }));
 }
 
 /** Embeddings often live on a different server from chat, so OPENAI_EMBED_* wins for them when set. */
-export function embedderFrom(spec: string, { openai: chat, embeddings }: Providers): Result.Result<Embeds, UnknownModel> {
+export function embedderFrom(spec: string, settings: ReturnType<typeof readProviders>): Result.Result<Embeds, UnknownModel> {
+  const providers = asProviders(settings);
   const [provider, model] = split(spec);
   if (provider !== 'openai') return Result.fail(new UnknownModel({ message: `Unknown embedding model "${spec}". Use openai/<model>; set OPENAI_BASE_URL for other servers.` }));
-  const at = { url: embeddings.url ?? chat.url, key: embeddings.key ?? chat.key };
   return Result.succeed({
     name: spec, instant: false,
     embed: Effect.fnUntraced(function* (texts) {
-      const { url, headers } = yield* Effect.fromResult(openaiServer(at));
+      const { openai: chat, embeddings } = yield* providers;
+      const { url, headers } = yield* Effect.fromResult(openaiServer({ url: embeddings.url ?? chat.url, key: embeddings.key ?? chat.key }));
       const { data } = yield* post(spec, `${url}/embeddings`, headers, { model, input: texts }, OpenAiVectors);
       return data.toSorted((a, b) => a.index - b.index).map((d) => d.embedding);
     }),
@@ -91,11 +98,12 @@ function split(spec: string): [string, string] {
   return i < 0 ? [spec, ''] : [spec.slice(0, i), spec.slice(i + 1)];
 }
 
-function anthropic(model: string, { url, key }: Provider): Distils {
+function anthropic(model: string, providers: AsProviders): Distils {
   const name = `anthropic/${model}`;
   return {
     name,
     complete: Effect.fnUntraced(function* ({ system, user, schema }) {
+      const { url, key } = (yield* providers).anthropic;
       if (!url && !key) return yield* noKey('ANTHROPIC');
       const r = yield* post(name, `${url?.replace(/\/$/, '') || 'https://api.anthropic.com'}/v1/messages`,
         { 'x-api-key': key ? Redacted.value(key) : '', 'anthropic-version': '2026-10-21' },
@@ -121,12 +129,12 @@ function openaiServer({ url, key }: Provider): Result.Result<{ url: string; head
   return Result.succeed({ url: (url || 'https://api.openai.com/v1').replace(/\/$/, ''), headers: said ? { authorization: `Bearer ${said}`, 'api-key': said } : {} });
 }
 
-function openai(model: string, at: Provider): Distils {
+function openai(model: string, providers: AsProviders): Distils {
   const name = `openai/${model}`;
   return {
     name,
     complete: Effect.fnUntraced(function* ({ system, user, schema }) {
-      const { url, headers } = yield* Effect.fromResult(openaiServer(at));
+      const { url, headers } = yield* Effect.fromResult(openaiServer((yield* providers).openai));
       const r = yield* post(name, `${url}/chat/completions`, headers, {
         model, messages: [{ role: 'system', content: system }, { role: 'user', content: user }],
         response_format: { type: 'json_schema', json_schema: { name: 'memory', strict: true, schema } },
@@ -139,13 +147,14 @@ function openai(model: string, at: Provider): Distils {
   };
 }
 
-function command(line: string, environment: Providers['environment']): Distils {
+function command(line: string, providers: AsProviders): Distils {
   const [program = '', ...args] = line.split(/\s+/);
   const name = `command:${program}`;
   return {
     name,
     complete: Effect.fnUntraced(function* ({ system, user, schema }) {
       const prompt = `${system}\n\nAnswer with one JSON object that matches this schema, and nothing else:\n${JSON.stringify(schema)}\n\n${user}`;
+      const { environment } = yield* providers;
       const out = yield* Effect.callback<string, ModelFailure>((resume) => {
         // The program may be an agent with our hooks installed; it must not record this as a conversation.
         const child = spawn(program, args, { env: { ...environment, AGENT_MEMORY_DISABLE: '1' }, stdio: ['pipe', 'pipe', 'pipe'], timeout: TIMEOUT_MS });
@@ -208,7 +217,7 @@ const post = Effect.fnUntraced(function* <S extends Schema.ConstraintDecoder<unk
 });
 
 /** The models that the settings name. Nothing named is no distiller, and the built-in search by meaning. */
-export const modelsFrom = Effect.fnUntraced(function* ({ llm, embed }: { llm?: string | undefined; embed?: string | undefined }, providers: Providers) {
+export const modelsFrom = Effect.fnUntraced(function* ({ llm, embed }: { llm?: string | undefined; embed?: string | undefined }, providers: ReturnType<typeof readProviders>) {
   return {
     distiller: llm ? yield* Effect.fromResult(distillerFrom(llm, providers)) : undefined,
     embedder: embed ? yield* Effect.fromResult(embedderFrom(embed, providers)) : undefined,

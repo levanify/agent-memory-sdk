@@ -109,6 +109,17 @@ describe('recall', () => {
     } finally { await s.close(); }
   });
 
+  it('goes by words when the embedder of a program answers something that is no list', async () => {
+    let isWell = true;
+    const s = await openTest({ embedder: { name: 'own', instant: true, embed: async (texts) => (isWell ? texts.map(() => [1, 0]) : JSON.parse('null')) } });
+    try {
+      const a = await (await s.person()).connect('codex');
+      await a.memory.ingest([turn(1, 'Biscuit the labrador turned three')]);
+      isWell = false;
+      expect((await a.memory.recall({ query: 'labrador' })).items).toHaveLength(1);
+    } finally { await s.close(); }
+  });
+
   it('finds the newest and the best match even for words that are everywhere', async () => {
     const p = await t.person();
     const a = await p.connect('codex');

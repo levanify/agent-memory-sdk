@@ -17,7 +17,7 @@ import type { Whose } from './core/whose.js';
 import { SCOPES } from './server/callers.js';
 import { memoryApp } from './server/http.js';
 import { readProviders } from './settings.js';
-import type { ClientChange } from './types.js';
+import type { ClientChange, Given } from './types.js';
 
 type Log = (message: string) => void;
 
@@ -41,7 +41,7 @@ export interface ServiceOptions {
 
 const named = (model: object | string | undefined) => (typeof model === 'string' ? model : undefined);
 const layerOf = ({ database, pool, distiller, embedder, reranker, people, monthlyTokenLimit, price }: ServiceOptions) => Layer.unwrap(Effect.gen(function* () {
-  const models = yield* modelsFrom({ llm: named(distiller), embed: named(embedder) }, yield* readProviders());
+  const models = yield* modelsFrom({ llm: named(distiller), embed: named(embedder) }, readProviders());
   // Nobody signs in to the work in the background, so it is asked nothing else.
   const never = () => Promise.reject(new Error('The work in the background does not ask this.'));
   const directory: PeopleOfPromises = {
@@ -75,6 +75,7 @@ export type Memory = ReturnType<typeof memoryWith>;
 type Sql = Pick<Database['Service']['promises'], 'query'>;
 export interface OpenDatabase {
   readonly admin: Sql;
+  readonly adminTx: <T>(work: (sql: Sql) => Promise<T>) => Promise<T>;
   readonly asUser: <T>(userId: string, work: (sql: Sql) => Promise<T>) => Promise<T>;
   readonly close: () => Promise<void>;
 }
@@ -92,11 +93,12 @@ export class Service {
     const as = promised(made.run);
     this.connections = {
       forPerson: as(connections.forPerson), forAgent: as(connections.forAgent), whose: as(connections.whose), list: as(connections.list),
-      update: as((userId: string, id: string, change: ClientChange) => connections.update(userId, id, change)), settleAll: as(() => connections.settleAll), erase: as(connections.erase),
+      update: as((userId: string, id: string, change: Given<ClientChange>) => connections.update(userId, id, change)), settleAll: as(() => connections.settleAll), erase: as(connections.erase),
     };
     const { promises } = database;
     this.db = {
       admin: { query: <T extends object = Record<string, unknown>>(text: string, values?: readonly Value[]) => promises.query<T>(text, values) },
+      adminTx: (work) => promises.transaction(work),
       asUser: <T>(userId: string, work: (sql: Sql) => Promise<T>) => promises.transaction(work, { as: { role: 'agent_memory_app', settings: { 'app.user_id': userId } } }),
       close: () => this.close(),
     };
