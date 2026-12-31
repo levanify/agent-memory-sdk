@@ -37,13 +37,16 @@
     "node": ">=26"
   },
   "dependencies": {
-    "@agent-access/client": "file:vendor/agent-access-client-0.3.0.tgz",
-    "@agent-kit/product": "file:vendor/agent-kit-product-0.1.0.tgz",
+    "@agent-access/client": "file:vendor/agent-access-client-0.5.0.tgz",
+    "@agent-kit/database": "file:vendor/agent-kit-database-0.2.0.tgz",
+    "@agent-kit/product": "file:vendor/agent-kit-product-0.2.0.tgz",
+    "@effect/platform-node": "4.2.3",
     "@electric-sql/pglite": "^0.6.4",
     "@electric-sql/pglite-pgvector": "^0.2.0",
     "@hono/node-server": "^2.1.13",
     "@huggingface/tokenizers": "^0.3.0",
     "@modelcontextprotocol/server": "^2.6.0",
+    "effect": "4.2.3",
     "hono": "^5.0.5",
     "pg": "^8.23.1",
     "stemmer": "^2.0.1",
@@ -51,9 +54,12 @@
   },
   "bundleDependencies": [
     "@agent-access/client",
-    "@agent-kit/product"
+    "@agent-kit/product",
+    "@agent-kit/database"
   ],
   "devDependencies": {
+    "@effect/tsgo": "0.81.1",
+    "@effect/vitest": "4.2.3",
     "@modelcontextprotocol/client": "^2.6.0",
     "@types/node": "^26.6.12",
     "@types/pg": "^8.23.1",
