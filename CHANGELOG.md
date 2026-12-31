@@ -9,7 +9,8 @@ Memory is built with Effect now. The tools, the addresses, the commands, the hoo
 nothing to do for an upgrade. To go back, install 0.10.0 and start it with the same database.
 
 - **An installation is larger: about 150 MB, no longer 60 MB.** The download stays at 7 MB. Hooks and commands do not load the
-  new part and start as fast as before. `agent-memory import` starts about half a second later.
+  new part and start as fast as before. The server and `agent-memory import` start about half a second later, and an answer of
+  the server takes 1 to 3 ms more of the processor.
 - **Fixed: a hook lost the turn** when the file with the state of its session was damaged. It starts with an empty state now.
 - Fixed in the dashboard: a change that was saved after you left its page put the address of the old page back; opening another
   record while you edited one showed it empty; the page did not show that something was erased if the dialog was closed early; a
