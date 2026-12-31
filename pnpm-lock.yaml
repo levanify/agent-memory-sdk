@@ -85,7 +85,7 @@ packages:
       effect: 4.2.3
 
   '@agent-kit/database@file:vendor/agent-kit-database-0.2.0.tgz':
-    resolution: {integrity: sha512-Oh5V8kc9poYEZZg7PTZEHYEDiElc+VROD0OyyJxuyMlGQ6W/gDIjbiqaHLBbKkrfy6ls/8IRjkrFBVJhFNMpOw==, tarball: file:vendor/agent-kit-database-0.2.0.tgz}
+    resolution: {integrity: sha512-eW5WquDyV5sr43Wf/ZKDB4E224QayW1o7qkfw5eQTgY3Y7vnXeTO99Kgf7CCE26/YK9EUq8/E8PuANBIK/L4Ew==, tarball: file:vendor/agent-kit-database-0.2.0.tgz}
     version: 0.2.0
     engines: {node: '>=26'}
     peerDependencies:

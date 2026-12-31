@@ -62,6 +62,15 @@ or option without a present need.
 | `scripts/` | script | the shared standard and the benchmark |
 | `tests/` | tests | the tests |
 
+| Stays without Effect | Why |
+| --- | --- |
+| `src/client/` | runs in the hook of every prompt, where loading Effect takes too long |
+| `src/adapters/` | runs in the hook of every prompt, where loading Effect takes too long |
+| `src/adapters/hook.ts` | runs in the hook of every prompt, where loading Effect takes too long |
+| `src/cli.ts` | runs at every start of the command line, where loading Effect takes too long |
+| `src/cli/` | runs at every start of the command line, where loading Effect takes too long |
+| `src/cli/local.ts` | runs at every start of the command line, where loading Effect takes too long |
+
 | Kind | What it is | May import |
 | --- | --- | --- |
 | data | schemas, IDs and errors | data |
@@ -122,8 +131,7 @@ or option without a present need.
 
 These need judgment:
 
-- `src/cli.ts`, `src/cli/`, `src/adapters/` and `src/client/` stay plain Node code without Effect: they start at every prompt of an
-  agent, and loading Effect would cost too much there. Look at what a file or an answer holds as `unknown`, never with a cast.
+- In the code that stays without Effect, look at what a file or an answer holds as `unknown`, never with a cast.
 - Trust comes from the channel, never from what a text says.
 - Work in the background acts for somebody only after asking again who they are. `distil()` in `src/core/distill.ts` shows how.
 - The row in `distilling` is the stored job of a person: lease, tries and last error. Do not add the job queue of the database package:
