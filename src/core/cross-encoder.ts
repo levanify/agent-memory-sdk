@@ -13,10 +13,22 @@ import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/p
 import { availableParallelism } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { Deferred, Effect, Option, type Scope } from 'effect';
-import type { Answer, Setup, Task } from './cross-encoder-process.js';
+import { Clock, Deferred, Effect, Option, type Scope } from 'effect';
 import type { Rereads } from './models.js';
 import { Problem } from './problem.js';
+
+/** Where everything is, and how to run it. The files have been checked. */
+export interface Setup {
+  /** The package.json of the installed onnxruntime-node. */
+  runtime: string;
+  provider: 'webgpu' | 'cpu'; threads: number;
+  network: string; tokenizer: string; tokenizerConfig: string; dense: string; norm: string; out: string;
+}
+/** `until` is a time as Date.now() gives it. */
+export interface Task { id: number; question: string; passages: string[]; until: number }
+/** Null when it was not done by then. */
+export interface Answer { id: number; scores: number[] | null }
+
 
 const MODEL = 'cross-encoder/ettin-reranker-68m-v1';
 const COMMIT = 'd166fa88ddde3c42bc3ee92f7df476d941c8204a';
@@ -61,8 +73,8 @@ const STUCK_MS = 2 * 60_000;
 const RESTART_MS = 60_000;
 
 /** What goes wrong here is about files and programs, before there is a memory to read. So its own words may go to the log. */
-const attempt = <A>(work: (signal: AbortSignal) => Promise<A>) =>
-  Effect.tryPromise({ try: work, catch: (e) => (e instanceof Problem ? e : new Problem({ ours: e instanceof Error ? e.message : String(e) })) });
+const problem = (e: unknown) => new Problem({ ours: e instanceof Error ? e.message : String(e) });
+const attempt = <A>(work: () => Promise<A>) => Effect.tryPromise({ try: work, catch: problem });
 
 export interface CrossEncoderOptions { readonly folder: string; readonly environment: NodeJS.ProcessEnv; readonly patienceMs?: number }
 
@@ -83,7 +95,8 @@ export const crossEncoder = Effect.fnUntraced(function* ({ folder, environment, 
 });
 
 const load = Effect.fnUntraced(function* (folder: string, environment: NodeJS.ProcessEnv) {
-  yield* attempt(async () => { await mkdir(folder, { recursive: true, mode: 0o700 }); await sweep(folder); });
+  yield* attempt(() => mkdir(folder, { recursive: true, mode: 0o700 }));
+  yield* sweep(folder);
   const { tokenizer, tokenizerConfig, dense, norm, out } = yield* Effect.all({
     tokenizer: fetched(folder, FILES.tokenizer), tokenizerConfig: fetched(folder, FILES.tokenizerConfig), dense: fetched(folder, FILES.dense), norm: fetched(folder, FILES.norm), out: fetched(folder, FILES.out),
   }, { concurrency: 'unbounded' });
@@ -149,7 +162,7 @@ export const startReader = Effect.fnUntraced(function* ({ script, setup, environ
   return {
     ended: Deferred.await(ended),
     score: Effect.fnUntraced(function* (question, passages, patienceMs) {
-      const now = Date.now();
+      const now = yield* Clock.currentTimeMillis;
       const [oldest] = open.values();
       if (oldest && now > oldest.until + stuckMs) child.kill('SIGKILL');
       if (Deferred.isDoneUnsafe(ended) || open.size >= MAX_WAITING) return null;
@@ -164,29 +177,29 @@ export const startReader = Effect.fnUntraced(function* ({ script, setup, environ
 });
 
 /** Removes what a stop during a download left behind. */
-async function sweep(folder: string): Promise<void> {
-  for (const name of await readdir(folder)) {
+const sweep = Effect.fnUntraced(function* (folder: string) {
+  const old = (yield* Clock.currentTimeMillis) - 2 * DOWNLOAD_MS;
+  for (const name of yield* attempt(() => readdir(folder))) {
     const path = join(folder, name);
-    if (/\.\d+\.part$/.test(name) && (await stat(path)).mtimeMs < Date.now() - 2 * DOWNLOAD_MS) await rm(path, { recursive: true, force: true });
+    if (/\.\d+\.part$/.test(name) && (yield* attempt(() => stat(path))).mtimeMs < old) yield* attempt(() => rm(path, { recursive: true, force: true }));
   }
-}
+});
 
 /** Where one file of the model is, after fetching it from its publisher if need be. What does not match the checksum is never used. */
 const fetched = Effect.fnUntraced(function* (folder: string, { from, sha256, megabytes }: ModelFile) {
   const path = join(folder, `${sha256.slice(0, 16)}-${from.replaceAll('/', '-')}`);
   const isRight = (data: Buffer) => createHash('sha256').update(data).digest('hex') === sha256;
-  const kept = yield* Effect.promise(() => readFile(path).catch(() => null));
+  const kept = yield* attempt(() => readFile(path)).pipe(Effect.catchTag('Problem', () => Effect.succeed(null)));
   if (kept && isRight(kept)) return path;
   if (megabytes) yield* Effect.logInfo(`fetching the reranker, ${megabytes} MB, into ${folder}`);
-  const { ok, status, data } = yield* attempt(async (signal) => {
-    const response = await fetch(`https://huggingface.co/${MODEL}/resolve/${COMMIT}/${from}`, { signal: AbortSignal.any([signal, AbortSignal.timeout(DOWNLOAD_MS)]) });
-    return { ok: response.ok, status: response.status, data: Buffer.from(await response.arrayBuffer()) };
-  });
+  const { ok, status, data } = yield* Effect.tryPromise({ catch: problem, try: (signal) => fetch(`https://huggingface.co/${MODEL}/resolve/${COMMIT}/${from}`, { signal: AbortSignal.any([signal, AbortSignal.timeout(DOWNLOAD_MS)]) })
+    .then((response) => response.arrayBuffer().then((data) => ({ ok: response.ok, status: response.status, data: Buffer.from(data) }))) });
   if (!ok) return yield* new Problem({ ours: `huggingface.co answered ${status} for ${from}` });
   if (!isRight(data)) return yield* new Problem({ ours: `${from} is not the file it should be` });
   // Written aside first, so that a stop halfway leaves no broken file under the real name.
   const aside = `${path}.${process.pid}.part`;
-  yield* attempt(async () => { await writeFile(aside, data, { mode: 0o600 }); await rename(aside, path); });
+  yield* attempt(() => writeFile(aside, data, { mode: 0o600 }));
+  yield* attempt(() => rename(aside, path));
   return path;
 });
 
@@ -198,12 +211,13 @@ const runtime = Effect.fnUntraced(function* (folder: string) {
   yield* Effect.logInfo(`installing ${RUNTIME} ${RUNTIME_VERSION}, about 300 MB, into ${home}`);
   const aside = `${home}.${process.pid}.part`;
   yield* Effect.gen(function* () {
-    yield* attempt(async () => { await mkdir(aside, { recursive: true }); await writeFile(join(aside, 'package.json'), '{"private":true}'); });
+    yield* attempt(() => mkdir(aside, { recursive: true }));
+    yield* attempt(() => writeFile(join(aside, 'package.json'), '{"private":true}'));
     // Its install script only adds support for graphics cards, which is not used.
     yield* npm(['install', `${RUNTIME}@${RUNTIME_VERSION}`, '--ignore-scripts', '--no-audit', '--no-fund', '--omit=dev'], aside);
     // Another process may have been faster.
     yield* attempt(() => rename(aside, home)).pipe(Effect.catchIf(() => existsSync(installed), () => Effect.void));
-  }).pipe(Effect.ensuring(Effect.promise(() => rm(aside, { recursive: true, force: true }))));
+  }).pipe(Effect.ensuring(attempt(() => rm(aside, { recursive: true, force: true })).pipe(Effect.catchTag('Problem', (e) => Effect.logWarning(`could not remove what is left of it: ${e.ours}`)))));
   return installed;
 });
 

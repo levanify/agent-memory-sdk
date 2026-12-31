@@ -25,7 +25,7 @@
   ],
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
-    "typecheck": "tsc",
+    "typecheck": "effect-tsgo tsc -p .",
     "lint": "oxlint --deny-warnings src tests evals web",
     "test": "vitest run",
     "test:database": "vitest run --exclude tests/panel.test.ts --exclude tests/cli.test.ts",

@@ -4,7 +4,7 @@ import { randomBytes } from 'node:crypto';
 import { closeSync, mkdirSync, openSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { configFile, memoryHome, readConfig as readConfigFile, saveConfig as saveConfigFile, type Config, type Env } from '../adapters/home.js';
-import { alive, holderOf, lockFile } from '../core/lock.js';
+import { alive, holderOf, lockFile } from '../core/lock-file.js';
 import { WHO_DECIDES } from '../server/who-decides.js';
 
 const DEFAULT_PORT = 7490;

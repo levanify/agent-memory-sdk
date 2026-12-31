@@ -1,0 +1,200 @@
+{
+  "map": [
+    {
+      "path": "src/types.ts",
+      "kind": "data",
+      "holds": "what can be sent and what comes back, and its limits"
+    },
+    {
+      "path": "src/errors.ts",
+      "kind": "data",
+      "holds": "why something is refused"
+    },
+    {
+      "path": "src/version.ts",
+      "kind": "data",
+      "holds": "the version"
+    },
+    {
+      "path": "src/turns.ts",
+      "kind": "rules",
+      "holds": "what one turn is, for hooks and importers alike"
+    },
+    {
+      "path": "src/input.ts",
+      "kind": "rules",
+      "holds": "reads what was sent, and says which field is wrong"
+    },
+    {
+      "path": "src/settings.ts",
+      "kind": "settings",
+      "holds": "every setting of the server"
+    },
+    {
+      "path": "src/core/schema.ts",
+      "kind": "data",
+      "holds": "the steps that make the database"
+    },
+    {
+      "path": "src/core/records.ts",
+      "kind": "rules",
+      "holds": "rows as records"
+    },
+    {
+      "path": "src/core/access.ts",
+      "kind": "rules",
+      "holds": "who sees which row"
+    },
+    {
+      "path": "src/core/text.ts",
+      "kind": "rules",
+      "holds": "words, secrets and lengths in a text"
+    },
+    {
+      "path": "src/core/when.ts",
+      "kind": "rules",
+      "holds": "times in a text"
+    },
+    {
+      "path": "src/core/lock-file.ts",
+      "kind": "services",
+      "holds": "who has an embedded database open, for the server and the command line"
+    },
+    {
+      "path": "src/core/",
+      "kind": "services",
+      "holds": "what a memory keeps, finds, distils, forgets and erases"
+    },
+    {
+      "path": "src/core/cross-encoder-process.ts",
+      "kind": "start",
+      "holds": "the process of its own that reads the best results again"
+    },
+    {
+      "path": "src/server/index.ts",
+      "kind": "index",
+      "holds": "what a program imports to run memory inside itself"
+    },
+    {
+      "path": "src/server/main.ts",
+      "kind": "start",
+      "holds": "the server"
+    },
+    {
+      "path": "src/server/who-decides.ts",
+      "kind": "data",
+      "holds": "the settings that say who people are"
+    },
+    {
+      "path": "src/server/callers.ts",
+      "kind": "services",
+      "holds": "who is calling, and which memory they get"
+    },
+    {
+      "path": "src/server/doing.ts",
+      "kind": "services",
+      "holds": "tells Agent Access what an agent did"
+    },
+    {
+      "path": "src/server/lanes.ts",
+      "kind": "services",
+      "holds": "one line for each person"
+    },
+    {
+      "path": "src/server/api.ts",
+      "kind": "actions",
+      "holds": "every address under /v1, and which call of a memory answers it"
+    },
+    {
+      "path": "src/server/tools.ts",
+      "kind": "actions",
+      "holds": "the three tools of an agent"
+    },
+    {
+      "path": "src/server/",
+      "kind": "edge",
+      "holds": "the addresses, and the pages"
+    },
+    {
+      "path": "src/runtime.ts",
+      "kind": "runtime",
+      "holds": "the server inside another program, with promises"
+    },
+    {
+      "path": "src/effect.ts",
+      "kind": "index",
+      "holds": "the same for a program with Effect"
+    },
+    {
+      "path": "src/client/",
+      "kind": "client",
+      "holds": "the library for other programs, and what the hooks use"
+    },
+    {
+      "path": "src/adapters/",
+      "kind": "client",
+      "holds": "the programs that memory connects to: their settings files and hooks"
+    },
+    {
+      "path": "src/adapters/hook.ts",
+      "kind": "start",
+      "holds": "the program that a host starts at every prompt"
+    },
+    {
+      "path": "src/importers/",
+      "kind": "client",
+      "holds": "histories of other programs"
+    },
+    {
+      "path": "src/cli/",
+      "kind": "client",
+      "holds": "the server on this computer: its files, start and stop"
+    },
+    {
+      "path": "src/cli/local.ts",
+      "kind": "start",
+      "holds": "starts and stops the server on this computer"
+    },
+    {
+      "path": "src/cli.ts",
+      "kind": "start",
+      "holds": "the command line"
+    },
+    {
+      "path": "web/",
+      "kind": "pages",
+      "holds": "the dashboard and the panel beside a chat"
+    },
+    {
+      "path": "web/dev/",
+      "kind": "script",
+      "holds": "a server that pretends, for working on the page"
+    },
+    {
+      "path": "evals/",
+      "kind": "script",
+      "holds": "how well memory finds what matters"
+    },
+    {
+      "path": "models/",
+      "kind": "script",
+      "holds": "makes the table of words that came with the package"
+    },
+    {
+      "path": "scripts/",
+      "kind": "script",
+      "holds": "the shared standard and the benchmark"
+    },
+    {
+      "path": "tests/",
+      "kind": "tests",
+      "holds": "the tests"
+    }
+  ],
+  "old": [
+    "src/client/",
+    "src/adapters/",
+    "src/cli.ts",
+    "src/cli/"
+  ]
+}

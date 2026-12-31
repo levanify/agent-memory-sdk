@@ -1,5 +1,5 @@
 /** The database, a server (`postgres://...`) or built into this process with its files in a folder. The SQL is the same for both. */
-import { Database } from '@agent-kit/database/effect';
+import { Database, DatabaseNotOpened } from '@agent-kit/database/effect';
 import { Context, Effect, Layer } from 'effect';
 import { hold } from './lock.js';
 import { MIGRATIONS } from './schema.js';
@@ -14,10 +14,11 @@ export interface DbOptions {
 /** Of the table that counts the steps, and the lock around them. Versions before 0.11 know only these. */
 const VERSIONS = { table: 'schema_version', lock: 727274 };
 
-export const databaseAt = (url: string, options: DbOptions = {}) => Layer.unwrap(Effect.promise(async () => {
+export const databaseAt = (url: string, options: DbOptions = {}) => Layer.unwrap(Effect.gen(function* () {
   const common = { ...options, pool: options.pool ?? 5, url, name: 'memory', migrations: MIGRATIONS, versions: VERSIONS, longest: 'Infinity' as const };
   if (/^postgres(ql)?:\/\//.test(url)) return Database.layer(common);
-  const { vector } = await import('@electric-sql/pglite-pgvector');
+  // A server with a database elsewhere never loads this one.
+  const { vector } = yield* Effect.tryPromise({ try: () => import('@electric-sql/pglite-pgvector'), catch: (e) => new DatabaseNotOpened({ message: e instanceof Error ? e.message : String(e) }) });
   return Database.layer({ ...common, extensions: { vector }, hold });
 }));
 

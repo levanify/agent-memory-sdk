@@ -8,7 +8,7 @@ export const DEFAULT_MONTHLY_TOKENS = 5_000_000;
 /** Credits for one million tokens. With a credit worth a cent, what a small model costs. */
 export const DEFAULT_PRICE = { input: 100, output: 500 };
 
-export class WrongSetting extends Schema.TaggedError<WrongSetting>()('WrongSetting', { message: Schema.String }) {}
+export class WrongSetting extends Schema.TaggedError<WrongSetting, { readonly brand: unique symbol }>()('WrongSetting', { message: Schema.String }) {}
 const wrong = (message: string) => new WrongSetting({ message });
 const from = Effect.fromResult;
 
@@ -25,8 +25,8 @@ export interface Providers {
 }
 const provider = (name: string) => Config.all({ url: text(`${name}_BASE_URL`), key: secret(`${name}_API_KEY`) });
 const readProviderSettings = settings({ anthropic: provider('ANTHROPIC'), openai: provider('OPENAI'), embeddings: provider('OPENAI_EMBED') });
-export const readProviders = (env: NodeJS.ProcessEnv = process.env): Effect.Effect<Providers> =>
-  Effect.map(Effect.orDie(readProviderSettings(env)), (read) => ({ ...read, environment: env }));
+export const readProviders = (env: NodeJS.ProcessEnv = process.env) =>
+  Effect.map(readProviderSettings(env), (read) => ({ ...read, environment: env }));
 
 export interface ServerSettings {
   readonly database: string;

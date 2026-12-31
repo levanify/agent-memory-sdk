@@ -18,6 +18,67 @@ or option without a present need.
 
 ## Where things go
 
+<!-- map: made from standard.json by `node scripts/standard.mjs --write` -->
+
+| Path | Kind | Holds |
+| --- | --- | --- |
+| `src/types.ts` | data | what can be sent and what comes back, and its limits |
+| `src/errors.ts` | data | why something is refused |
+| `src/version.ts` | data | the version |
+| `src/turns.ts` | rules | what one turn is, for hooks and importers alike |
+| `src/input.ts` | rules | reads what was sent, and says which field is wrong |
+| `src/settings.ts` | settings | every setting of the server |
+| `src/core/schema.ts` | data | the steps that make the database |
+| `src/core/records.ts` | rules | rows as records |
+| `src/core/access.ts` | rules | who sees which row |
+| `src/core/text.ts` | rules | words, secrets and lengths in a text |
+| `src/core/when.ts` | rules | times in a text |
+| `src/core/lock-file.ts` | services | who has an embedded database open, for the server and the command line |
+| `src/core/` | services | what a memory keeps, finds, distils, forgets and erases |
+| `src/core/cross-encoder-process.ts` | start | the process of its own that reads the best results again |
+| `src/server/index.ts` | index | what a program imports to run memory inside itself |
+| `src/server/main.ts` | start | the server |
+| `src/server/who-decides.ts` | data | the settings that say who people are |
+| `src/server/callers.ts` | services | who is calling, and which memory they get |
+| `src/server/doing.ts` | services | tells Agent Access what an agent did |
+| `src/server/lanes.ts` | services | one line for each person |
+| `src/server/api.ts` | actions | every address under /v1, and which call of a memory answers it |
+| `src/server/tools.ts` | actions | the three tools of an agent |
+| `src/server/` | edge | the addresses, and the pages |
+| `src/runtime.ts` | runtime | the server inside another program, with promises |
+| `src/effect.ts` | index | the same for a program with Effect |
+| `src/client/` | client | the library for other programs, and what the hooks use |
+| `src/adapters/` | client | the programs that memory connects to: their settings files and hooks |
+| `src/adapters/hook.ts` | start | the program that a host starts at every prompt |
+| `src/importers/` | client | histories of other programs |
+| `src/cli/` | client | the server on this computer: its files, start and stop |
+| `src/cli/local.ts` | start | starts and stops the server on this computer |
+| `src/cli.ts` | start | the command line |
+| `web/` | pages | the dashboard and the panel beside a chat |
+| `web/dev/` | script | a server that pretends, for working on the page |
+| `evals/` | script | how well memory finds what matters |
+| `models/` | script | makes the table of words that came with the package |
+| `scripts/` | script | the shared standard and the benchmark |
+| `tests/` | tests | the tests |
+
+| Kind | What it is | May import |
+| --- | --- | --- |
+| data | schemas, IDs and errors | data |
+| rules | product logic and calculations, as plain functions | rules, data |
+| settings | what the program is told from outside, read once with Config | settings, data |
+| services | rights, transactions, jobs and calls to other systems | services, rules, data, settings |
+| start | starts the program and puts all services together | everything |
+| index | what a package shows to others: only export lines | what it shows |
+| actions | one definition for each thing that an agent or a program can do | actions, services, rules, data |
+| edge | MCP, HTTP and commands: takes a call and gives it to an action | edge, actions, data, settings, views, client |
+| runtime | the one bridge between promises and Effect, and the public functions with promises | everything |
+| client | what other programs import to call the product | client, rules, data |
+| pages | what runs in a browser | pages, client, rules, data |
+| script | tools for the people and agents who work here | everything |
+| tests | tests, and what only they use | everything |
+
+<!-- /map -->
+
 | To change | Start in |
 | --- | --- |
 | What can be sent, and its limits | `src/types.ts`, which the server, the client library and the engine share |

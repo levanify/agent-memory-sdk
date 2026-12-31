@@ -1,23 +1,28 @@
 /** The dashboard: a fixed set of files, read once, so no request path ever reaches the disk. */
 import { readdir, readFile } from 'node:fs/promises';
 import { extname, join, relative, sep } from 'node:path';
-import { Effect } from 'effect';
+import { Effect, Schema } from 'effect';
 
 const TYPES: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.webmanifest': 'application/manifest+json' };
 const POLICY = "default-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
 
 interface WebFile { readonly body: Uint8Array<ArrayBuffer>; readonly type: string }
 
+export class PagesNotRead extends Schema.TaggedError<PagesNotRead, { readonly brand: unique symbol }>()('PagesNotRead', { message: Schema.String }) {}
+const reading = <A>(work: () => Promise<A>) => Effect.tryPromise({ try: work, catch: (e) => new PagesNotRead({ message: e instanceof Error ? e.message : 'The pages cannot be read.' }) });
+
 /** Without `web/dev`, which is for working on the page. */
-export const loadWeb = (dir: string) => Effect.promise(async () => {
-  const files = new Map<string, WebFile>();
-  for (const entry of await readdir(dir, { recursive: true, withFileTypes: true })) {
+export const readWeb = Effect.fnUntraced(function* (dir: string) {
+  const entries = yield* reading(() => readdir(dir, { recursive: true, withFileTypes: true }));
+  const files = yield* Effect.forEach(entries, Effect.fnUntraced(function* (entry) {
     const path = join(entry.parentPath, entry.name);
     const name = `/${relative(dir, path).split(sep).join('/')}`;
     const type = TYPES[extname(entry.name)];
-    if (entry.isFile() && type && !name.startsWith('/dev/')) files.set(name, { body: new Uint8Array(await readFile(path)), type });
-  }
-  return files;
+    if (!entry.isFile() || !type || name.startsWith('/dev/')) return [];
+    const body = new Uint8Array(yield* reading(() => readFile(path)));
+    return [[name, { body, type }] satisfies [string, WebFile]];
+  }), { concurrency: 1 });
+  return { files: new Map(files.flat()), panel: yield* reading(() => readFile(join(dir, 'panel.js'), 'utf8')) };
 });
 
 export const answerFile = (files: ReadonlyMap<string, WebFile>, path: string): Response => {

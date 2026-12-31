@@ -23,7 +23,7 @@ export interface Defaults {
 /** A model call can take minutes. Its lease runs out by itself, so there is no need to wait for it. */
 const LONGEST_STOP = '8 seconds';
 const KINDS = { access: 'Agent Access', me: 'one, with the owner key', host: 'from the host app' };
-class NotStarted extends Schema.TaggedError<NotStarted>()('NotStarted', { message: Schema.String }) {}
+class NotStarted extends Schema.TaggedError<NotStarted, { readonly brand: unique symbol }>()('NotStarted', { message: Schema.String }) {}
 
 /** Who people are, as the settings choose it. */
 export const peopleOf = ({ people, origin }: Pick<ServerSettings, 'people' | 'origin'>, ownerKey: Defaults['ownerKey']) => {
@@ -77,7 +77,7 @@ const server = Effect.fnUntraced(function* (env: NodeJS.ProcessEnv, defaults: De
 });
 const isTaken = (cause: unknown) => cause instanceof Error && 'code' in cause && cause.code === 'EADDRINUSE';
 
-const log = logTo((message) => console.error(`${new Date().toISOString()} ${message}`));
+const log = logTo((message, at) => { process.stderr.write(`${at.toISOString()} ${message}\n`); });
 
 /** `ready` runs once the database is open. */
 export const runServer = (env: NodeJS.ProcessEnv, defaults: Defaults, ready: (settings: ServerSettings) => void = () => {}): Promise<void> => Effect.runPromise(server(env, defaults, ready).pipe(Effect.provide(log)));

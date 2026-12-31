@@ -28,8 +28,8 @@ it('each table has few places that write to it', () => {
 it('few places see everybody', () => {
   // `query` does not compile outside of asUser().
   expect(having('src/', /\badmin\.query\b/), 'Use query() inside asUser(): the database then shows it one memory only.')
-    .toEqual(['src/core/connections.ts', 'src/core/db.ts', 'src/core/distill.ts', 'src/core/muting.ts', 'src/core/service.ts', 'src/server/http.ts']);
-  expect(having('src/', /@agent-kit\/database/), 'Use core/db.ts.').toEqual(['src/core/db.ts', 'src/core/distill.ts', 'src/core/engine.ts', 'src/core/service.ts', 'src/runtime.ts', 'src/server/http.ts']);
+    .toEqual(['src/core/connections.ts', 'src/core/db.ts', 'src/core/distill.ts', 'src/core/muting.ts', 'src/core/service.ts', 'src/server/api.ts']);
+  expect(having('src/', /@agent-kit\/database/), 'Use core/db.ts.').toEqual(['src/core/db.ts', 'src/core/distill.ts', 'src/core/engine.ts', 'src/core/service.ts', 'src/runtime.ts']);
 });
 
 it('nobody reaches a memory without saying what they do', () => {

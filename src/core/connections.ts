@@ -1,8 +1,8 @@
 /** Memories, and the agents connected to each. Runs before a request's user is known, so as the database owner. */
 import { randomUUID } from 'node:crypto';
-import { Effect } from 'effect';
+import { Clock, Effect } from 'effect';
 import { Forbidden, NotFound } from '../errors.js';
-import { taking } from '../input.js';
+import { read } from '../input.js';
 import { ClientChange, DEFAULT_SPACE, type Channel, type Client, type Role, type Scope } from '../types.js';
 import { admin, asUser, oneWriter } from './db.js';
 import { mutedIn, settleMuted } from './muting.js';
@@ -37,7 +37,7 @@ const toClient = (r: ClientRow): Client => ({
 
 const LAST_SEEN_EVERY_MS = 60_000;
 
-const readClientChange = taking(ClientChange);
+const readClientChange = read(ClientChange);
 
 /** Made when somebody first comes. Two requests may be first at once. */
 const made = <T extends object, E, R, E2, R2>(find: Effect.Effect<{ rows: T[] }, E, R>, make: Effect.Effect<unknown, E2, R2>) => Effect.gen(function* () {
@@ -70,7 +70,7 @@ export const forAgent = Effect.fn('Connections.forAgent')(function* (whose: Whos
   const userId = yield* memoryFor(whose);
   const row = yield* client(userId, agent.id, agent);
   if (agent.delegated && row.muted_at) return yield* new Forbidden({ message: 'The user muted this connection.' });
-  if (!row.last_seen_at || Date.now() - row.last_seen_at.getTime() > LAST_SEEN_EVERY_MS) yield* admin.query('update clients set last_seen_at = now() where id = $1', [row.id]);
+  if (!row.last_seen_at || (yield* Clock.currentTimeMillis) - row.last_seen_at.getTime() > LAST_SEEN_EVERY_MS) yield* admin.query('update clients set last_seen_at = now() where id = $1', [row.id]);
   const who: Principal = { userId, clientId: row.id, ...(agent.delegated && { delegated: true }), role: 'agent', channel: agent.channel, scopes: agent.scopes, platform: row.platform, writeSpace: row.write_space, readSpaces: row.read_spaces };
   return who;
 });
@@ -82,7 +82,7 @@ export const list = (userId: string) =>
   Effect.map(admin.query<ClientRow>('select * from clients where user_id = $1 and agent is not null order by created_at', [userId]), ({ rows }) => rows.map(toClient));
 
 export const update = Effect.fn('Connections.update')(function* (userId: string, id: string, input: ClientChange) {
-  const change = yield* readClientChange(input);
+  const change = yield* Effect.fromResult(readClientChange(input));
   const row = (yield* admin.query<ClientRow>(
     `update clients set name = coalesce($3, name), write_space = coalesce($4, write_space), read_spaces = coalesce($5::text[], read_spaces),
        muted_at = case when $6::boolean is null then muted_at when $6 then coalesce(muted_at, now()) else null end

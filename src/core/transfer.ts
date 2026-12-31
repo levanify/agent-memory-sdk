@@ -1,5 +1,5 @@
 /** Moving house: everything a person has as lines of JSON, those lines put back, and the facts as Markdown. */
-import { Effect, Option, Stream } from 'effect';
+import { DateTime, Effect, Option, Stream } from 'effect';
 import { FactKind, TRUST, type Fact, type FactsQuery, type SavedRecord } from '../types.js';
 import { heard, wordPrefix } from './access.js';
 import { asUser, query } from './db.js';
@@ -23,7 +23,7 @@ const paged = <Row, E, R>(read: (last: string) => Effect.Effect<{ rows: Row[] },
  */
 export const exportLines = Effect.fnUntraced(function* (userId: string, muted: string[]) {
   const run = asUser(userId);
-  const head = `${JSON.stringify({ type: 'agent-memory', version: 1, exportedAt: new Date().toISOString() })}\n`;
+  const head = `${JSON.stringify({ type: 'agent-memory', version: 1, exportedAt: (yield* DateTime.nowAsDate).toISOString() })}\n`;
   const erased = paged((last) => run(query<{ source_key: string; text_hash: string | null; at: Date | null }>(
     `select source_key, text_hash, at from tombstones where user_id = $1 and source_key > $2 order by source_key limit ${PAGE}`, [userId, last])),
   (r) => r.source_key, (r) => ({ type: 'erased', key: r.source_key, hash: r.text_hash, at: r.at } satisfies SavedRecord));
@@ -87,7 +87,7 @@ export const restore = Effect.fnUntraced(function* (user: string, records: (type
 /** Current facts as Markdown any person or assistant can read. */
 export const exportMarkdown = Effect.fnUntraced(function* <E, R>(list: (filter: FactsQuery) => Effect.Effect<{ facts: Fact[]; total: number }, E, R>) {
   const titles: Record<FactKind, string> = { preference: 'How I like agents to work', profile: 'About me', project: 'Projects', note: 'Notes' };
-  const out = ['# My memory', '', `Exported ${day(new Date())}.`];
+  const out = ['# My memory', '', `Exported ${day(yield* DateTime.nowAsDate)}.`];
   for (const kind of FactKind.literals) {
     const lines: string[] = [];
     for (let offset = 0; ;) {

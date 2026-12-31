@@ -18,7 +18,7 @@ const DATE = new RegExp(`\\b(?:(${MONTHS.join('|')}) (\\d{1,2})|(\\d{1,2}) (${MO
 
 export interface Span { from: Date; to: Date }
 
-export function days(question: string, now = new Date()): Span | null {
+export function days(question: string, now: Date): Span | null {
   const text = question.toLowerCase().replace(/\s+/g, ' ');
   const today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
   const span = (from: number, to: number): Span => ({ from: new Date(from), to: new Date(to) });

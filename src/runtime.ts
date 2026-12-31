@@ -102,7 +102,7 @@ export class Service {
     };
   }
 
-  static async open(options: ServiceOptions): Promise<Service> {
+  static open(options: ServiceOptions): Promise<Service> {
     const made = bridge(layerOf(options));
     return made.run(Effect.gen(function* () { return new Service(made, yield* Memories, yield* Database); }));
   }
@@ -121,9 +121,8 @@ export class Service {
   stats(userId: string) { return this.bridge.run(this.memories.stats(userId)); }
 
   /** Waits for the round of background work that has begun. */
-  async close(): Promise<void> {
-    if (this.working) await Effect.runPromise(Fiber.interrupt(this.working));
-    await this.bridge.close();
+  close(): Promise<void> {
+    return Effect.runPromise(this.working ? Fiber.interrupt(this.working) : Effect.void).then(() => this.bridge.close());
   }
 }
 export type { Whose };
@@ -139,15 +138,13 @@ export interface HttpOptions {
 }
 
 /** Everything that answers over HTTP: `fetch` takes a web `Request`, and `request` what `fetch` of a browser takes. */
-export async function createApp({ service, origin, webDir, people, log = () => {} }: HttpOptions) {
-  const { app, answer } = await service.bridge.run(Effect.gen(function* () {
-    const app = yield* memoryApp({ origin, webDir });
-    return { app, answer: yield* webHandler(app) };
-  }).pipe(Effect.provide([layerFrom(people, SCOPES), logTo(log)])));
+export const createApp = ({ service, origin, webDir, people, log = () => {} }: HttpOptions) => service.bridge.run(Effect.gen(function* () {
+  const app = yield* memoryApp({ origin, webDir });
+  const answer = yield* webHandler(app);
   const listed = ({ methods, path }: Pick<Route, 'methods' | 'path'>) => (methods.length > 1 ? ['ALL'] : methods).map((method) => ({ method, path }));
   return {
     fetch: (request: Request): Promise<Response> => answer(request),
-    request: async (input: string | URL | Request, init?: RequestInit): Promise<Response> => answer(input instanceof Request ? input : new Request(new URL(input, origin), init)),
+    request: (input: string | URL | Request, init?: RequestInit): Promise<Response> => answer(input instanceof Request ? input : new Request(new URL(input, origin), init)),
     routes: [...app.open ?? [], ...app.routes].flatMap(listed),
   };
-}
+}).pipe(Effect.provide([layerFrom(people, SCOPES), logTo(log)])));

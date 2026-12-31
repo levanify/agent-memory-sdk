@@ -102,7 +102,7 @@ const embedAll = (embedder: Embeds, texts: string[]): Effect.Effect<(number[] | 
     Effect.filterOrFail((vectors) => vectors.length === texts.length, (vectors) => new Problem({ ours: `${embedder.name} answered for ${vectors.length} of ${texts.length} texts.` })),
     Effect.catchTag('RejectedInput', () => (texts.length === 1
       ? Effect.succeed([null])
-      : Effect.map(Effect.all([embedAll(embedder, texts.slice(0, half)), embedAll(embedder, texts.slice(half))]), (parts) => parts.flat()))));
+      : Effect.map(Effect.all([embedAll(embedder, texts.slice(0, half)), embedAll(embedder, texts.slice(half))], { concurrency: 1 }), (parts) => parts.flat()))));
 };
 
 /** How alike a model finds sentences that have nothing in common. Many never go below 0.4, and only what is above counts. */
@@ -111,9 +111,8 @@ const UNRELATED = ['The bakery opens at seven.', 'Install the database driver fi
  * Asked for once, and again only if that failed. It is not a part of the search that needs it first: that one goes on
  * without it after a moment, and the next one has it.
  */
-export const floorOf = Effect.fnUntraced(function* (embedder: Embeds) {
+export const floorOf = (embedder: Embeds) => Effect.map(FiberHandle.make<number, ModelFailure>(), (asking) => {
   let known = embedder.instant ? 0 : undefined;
-  const asking = yield* FiberHandle.make<number, ModelFailure>();
   const ask = Effect.map(embedder.embed(UNRELATED), (vectors) => {
     const v = vectors.map((x) => x && unit(x)).filter((x) => x !== null);
     const pairs = v.flatMap((a, i) => v.slice(0, i).map((b) => a.reduce((s, x, k) => s + x * b[k]!, 0)));

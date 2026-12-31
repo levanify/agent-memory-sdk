@@ -1,6 +1,6 @@
 /** Everything a running server needs, wired together, plus the one background loop. */
 import { Database } from '@agent-kit/database/effect';
-import { Context, Effect, Fiber, Layer, Schedule, Semaphore } from 'effect';
+import { Context, Effect, Fiber, FiberSet, Layer, Schedule } from 'effect';
 import { DEFAULT_MONTHLY_TOKENS, DEFAULT_PRICE } from '../settings.js';
 import type { Stats } from '../types.js';
 import { settleAll, type Principal } from './connections.js';
@@ -8,7 +8,7 @@ import { admin, asUser, query } from './db.js';
 import { distil, due, type DistillOptions } from './distill.js';
 import { memoryOf } from './engine.js';
 import { builtIn, embedRows, floorOf } from './meaning.js';
-import { logFailure } from './problem.js';
+import { orLogged } from './problem.js';
 import type { Distils, Embeds, Rereads } from './models.js';
 import type { Directory } from './whose.js';
 
@@ -48,17 +48,18 @@ const make = Effect.fnUntraced(function* ({ distiller = undefined, embedder = bu
   }).pipe(here);
 
   const distilOne = Effect.fnUntraced(function* (work: NonNullable<typeof distilled>, userId: string) {
-    const r = yield* work(userId).pipe(Effect.catchCause((cause) => Effect.as(logFailure(`distilling failed for user ${userId}, will retry`, cause), null)));
+    const r = yield* orLogged(`distilling failed for user ${userId}, will retry`, work(userId));
     if (r?.events) yield* Effect.logInfo(`distilled ${r.events} turns into ${r.facts} facts for user ${userId}`);
   });
   const tick = Effect.gen(function* () {
-    yield* embedPending.pipe(Effect.catchCause((cause) => logFailure('embedding failed, will retry', cause)));
+    yield* orLogged('embedding failed, will retry', embedPending);
     if (distilled) yield* Effect.forEach(yield* due(), (userId) => distilOne(distilled, userId), { concurrency: USERS_AT_ONCE, discard: true });
   }).pipe(here);
-  // A round that has begun is finished, also when the program stops: the lease on a memory would keep others from it.
-  const rounds = yield* Semaphore.make(1);
-  yield* Effect.addFinalizer(() => rounds.withPermit(Effect.void));
-  const round = Effect.flatMap(Effect.forkDetach(rounds.withPermit(tick)), Fiber.join);
+
+  const begun = yield* FiberSet.make();
+  yield* Effect.addFinalizer(() => FiberSet.awaitEmpty(begun));
+  /** What has begun is finished, also when whoever asked for it has left, and before the database closes. */
+  const finish = <A, E, R>(work: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> => Effect.flatMap(FiberSet.run(begun, work), Fiber.join);
 
   return {
     memory: (who: Principal) => memoryOf(db, models, who),
@@ -68,8 +69,8 @@ const make = Effect.fnUntraced(function* ({ distiller = undefined, embedder = bu
     /** One round of the background work. Any number of processes may do this at once; the database keeps them apart. */
     tick,
     /** Round after round, at once and then every minute: after an upgrade there may be a whole history to give vectors to. */
-    work: round.pipe(Effect.catchCause((cause) => logFailure('background work failed', cause)), Effect.repeat(Schedule.windowed(TICK))),
-    embedPending,
+    work: orLogged('background work failed', finish(tick)).pipe(Effect.repeat(Schedule.windowed(TICK))),
+    embedPending, finish,
     stats: (userId: string) => stats(userId, { distiller, embedder, reranker, monthlyTokenLimit: limits.monthlyTokenLimit }).pipe(here),
   };
 });

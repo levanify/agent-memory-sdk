@@ -10,10 +10,10 @@
 import { TRUST, trustName, type RecallItem, type RecallQuery as RecallSchema } from '../types.js';
 import { visible, type View } from './access.js';
 import { findCandidates, type Asked, type Candidate, type Found } from './candidates.js';
-import { Effect, Option } from 'effect';
+import { Clock, DateTime, Effect, Option } from 'effect';
 import { asUser, query } from './db.js';
 import type { Embeds, Rereads } from './models.js';
-import type { ModelFailure } from './problem.js';
+import { MODEL_FAILURES, type ModelFailure } from './problem.js';
 import { EVENT_COLUMNS, type EventRow } from './records.js';
 import { day, estimateTokens, oneLine, snippet, words } from './text.js';
 import { days } from './when.js';
@@ -70,7 +70,7 @@ export const search = Effect.fnUntraced(function* ({ query: q, userId, view, mod
   if (!asked.words.length && !asked.vector && !asked.when) return nothing();
 
   const found = yield* run(findCandidates(userId, view, asked));
-  let ranked = rank(found, asked, floor, q);
+  let ranked = rank(found, asked, floor, q, yield* Clock.currentTimeMillis);
   if (q.mode === 'search' && reranker?.isReady() && ranked.length > 1) ranked = yield* reread(ranked, q.query, reranker, userId, view);
   const chosen = choose(ranked, q);
   return chosen.length ? yield* run(show(userId, view, chosen, found.weight, q)) : nothing();
@@ -80,23 +80,22 @@ const understand = Effect.fnUntraced(function* (q: Query, embedder: Embeds, lowe
   const all = words(q.query, 4000);
   const [values, floor] = yield* Effect.all([Effect.map(embedder.embed([q.query.slice(0, 6000)]), (v) => v[0] ?? null), lowest], { concurrency: 2 }).pipe(
     // Whatever is wrong with the model, words still find most.
-    Effect.timeoutOption(PATIENCE_MS), Effect.catch(() => Effect.succeedNone), Effect.map(Option.getOrElse(() => [null, 0] as const)));
+    Effect.timeoutOption(PATIENCE_MS), Effect.catchTag(MODEL_FAILURES, () => Effect.succeedNone), Effect.map(Option.getOrElse(() => [null, 0] as const)));
   return {
     floor,
     asked: {
       // A long prompt says what it is about at its start and asks at its end.
       words: all.length > MAX_ASKED ? [...all.slice(0, MAX_ASKED * 2 / 3), ...all.slice(-MAX_ASKED / 3)] : all,
-      vector: values && { values, model: embedder.name }, when: days(q.query), session: q.session ?? null,
+      vector: values && { values, model: embedder.name }, when: days(q.query, yield* DateTime.nowAsDate), session: q.session ?? null,
     },
   };
 });
 
 /** Best first. In `auto` mode only what matches clearly, and nothing when that is a lot. */
-function rank({ rows, weight, asked: weightAsked, averageLength }: Found, { vector, when }: Asked, floor: number, q: Query): Ranked[] {
+function rank({ rows, weight, asked: weightAsked, averageLength }: Found, { vector, when }: Asked, floor: number, q: Query, now: number): Ranked[] {
   const excluded = new Set(q.exclude);
   /** What a record scores that is full of everything asked. */
   const full = (K1 + 1) * weightAsked || 1;
-  const now = Date.now();
   const ranked = rows.filter((c) => !excluded.has(c.id)).map((c): Ranked => {
     const byWords = c.words.reduce((sum, w, i) => {
       const tf = c.counts[i]!;

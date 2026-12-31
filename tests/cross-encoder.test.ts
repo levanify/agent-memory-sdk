@@ -1,4 +1,4 @@
-import { mkdtemp, readdir, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -88,6 +88,79 @@ describe('the process that reads', () => {
     vi.stubEnv('OPENAI_API_KEY', 'sk-test');
     expect(await (await start()).score('secrets', [], 10_000)).toEqual([]);
     vi.unstubAllEnvs();
+  });
+});
+
+/** A runtime and a model that are small enough to work out by hand, so that all of the real process runs here. */
+describe('what the process makes of a question', () => {
+  const tensors = (values: Record<string, number[]>): Buffer => {
+    let at = 0;
+    const header = JSON.stringify(Object.fromEntries(Object.entries(values).map(([name, v]) => [name, { dtype: 'F32', shape: [v.length], data_offsets: [at, at += v.length * 4] }])));
+    const length = Buffer.alloc(8);
+    length.writeBigUInt64LE(BigInt(header.length));
+    return Buffer.concat([length, Buffer.from(header), Buffer.from(new Float32Array(Object.values(values).flat()).buffer)]);
+  };
+  const written = async () => {
+    await mkdir(join(folder, 'node_modules/onnxruntime-node'), { recursive: true });
+    // Its output is two numbers for each token: the sum of the row where it counts, and how much of it is padding.
+    await writeFile(join(folder, 'node_modules/onnxruntime-node/index.js'), `
+      exports.Tensor = class { constructor(type, data, shape) { Object.assign(this, { type, data, shape }); } };
+      exports.InferenceSession = { create: async (model, options) => ({ run: async ({ input_ids, attention_mask }) => {
+        const [rows, width] = input_ids.shape;
+        if (input_ids.data.includes(6n)) throw new TypeError('spy');
+        const data = new Float32Array(rows * width * 2);
+        for (let r = 0; r < rows; r++) for (let c = 0; c < width; c++) { data[r * width * 2] += Number(input_ids.data[r * width + c]) / 10; data[r * width * 2 + 1] += Number(attention_mask.data[r * width + c]) / 10; }
+        return input_ids.data.includes(7n) ? {} : { last_hidden_state: { data } };
+      } }) };`);
+    const file = async (name: string, content: string | Buffer) => { await writeFile(join(folder, name), content); return join(folder, name); };
+    return {
+      runtime: await file('package.json', '{}'), provider: 'cpu', threads: 1, network: 'model',
+      tokenizer: await file('tokenizer.json', JSON.stringify({
+        version: '1.0', truncation: null, padding: null, added_tokens: [], normalizer: null, pre_tokenizer: { type: 'Whitespace' }, post_processor: null, decoder: null,
+        model: { type: 'WordPiece', unk_token: '?', continuing_subword_prefix: '##', max_input_chars_per_word: 100, vocab: { '?': 0, one: 1, two: 2, three: 3, end: 4, word: 5, spy: 6, nothing: 7 } },
+      })),
+      tokenizerConfig: await file('config.json', '{}'),
+      dense: await file('dense', tensors({ 'linear.weight': [0.5, -0.25, 0.125, 1] })),
+      norm: await file('norm', tensors({ 'norm.weight': [1.5, 0.5], 'norm.bias': [0.25, -0.75] })),
+      out: await file('out', tensors({ 'linear.weight': [2, -1], 'linear.bias': [0.5] })),
+    };
+  };
+  const script = new URL('../src/core/cross-encoder-process.ts', import.meta.url).pathname;
+  const start = async () => {
+    const { score, ended } = await Effect.runPromise(startReader({ script, setup: await written(), environment: process.env }).pipe(Scope.provide(scope)));
+    return { ended: Effect.runPromise(ended), score: (question: string, passages: string[], patienceMs = 60_000) => Effect.runPromise(score(question, passages, patienceMs)) };
+  };
+
+  it('scores each passage, in the order they came and whatever is read beside it', { timeout: 60_000 }, async () => {
+    const { score } = await start();
+    const passages = ['one', 'three three three', 'two two', ...Array.from({ length: 9 }, (_, i) => 'word '.repeat(i + 1)), 'word '.repeat(600), ''];
+    const scores = await score('one two end', passages);
+    expect(scores?.map((x) => Number(x.toFixed(4)))).toMatchInlineSnapshot(`
+      [
+        -1.7472,
+        -1.746,
+        -1.7479,
+        -1.6369,
+        5.2056,
+        5.2442,
+        5.2479,
+        5.2489,
+        5.2493,
+        5.2495,
+        5.2496,
+        5.2497,
+        5.25,
+        -1.7378,
+      ]
+    `);
+    expect(await score('end', ['three'])).toHaveLength(1);
+    expect(await score('one two end', passages, -1)).toBeNull();
+  });
+
+  it('ends when the model fails, and says nothing of what it was reading', { timeout: 60_000 }, async () => {
+    const { score, ended } = await start();
+    expect(await score('one end', ['nothing'])).toBeNull();
+    expect(await ended).toBe('code 1');
   });
 });
 

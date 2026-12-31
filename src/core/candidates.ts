@@ -5,7 +5,7 @@
  * scan of those takes milliseconds; a shared approximate index quietly loses results for small users.
  */
 import { visible, wordPrefix, type View } from './access.js';
-import { Effect } from 'effect';
+import { Clock, Effect } from 'effect';
 import { query, type Value } from './db.js';
 import type { Span } from './when.js';
 
@@ -112,13 +112,14 @@ const counted = new Map<string, { size: Size; until: number }>();
 /** How much there is only weighs words, so for a long history a count a minute old will do. */
 const sizes = Effect.fnUntraced(function* (userId: string, view: View) {
   const key = JSON.stringify([userId, view.spaces, view.muted]);
+  const now = yield* Clock.currentTimeMillis;
   const kept = counted.get(key);
-  if (kept && kept.until > Date.now()) return kept.size;
+  if (kept && kept.until > now) return kept.size;
   const size = (yield* query<Size>(
     `select e.n + f.n as n, e.len as events, f.len as facts from
       (select count(*)::int as n, coalesce(avg(length), 1)::float as len from events t where user_id = $1 and ${visible('t', 2, 3)}) e,
       (select count(*)::int as n, coalesce(avg(length), 1)::float as len from facts t where user_id = $1 and status = 'active' and ${visible('t', 2, 3)}) f`, [userId, view.spaces, view.muted])).rows[0]!;
   if (counted.size > KEPT_SIZES) counted.clear();
-  if (size.n > KEEP_SIZES_FROM) counted.set(key, { size, until: Date.now() + 60_000 });
+  if (size.n > KEEP_SIZES_FROM) counted.set(key, { size, until: now + 60_000 });
   return size;
 });

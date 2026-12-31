@@ -12,7 +12,7 @@ import { spawn } from 'node:child_process';
 import { dropping } from '@agent-kit/product/effect/schema';
 import { Effect, Redacted, Result, Schema } from 'effect';
 import type { Provider, Providers } from '../settings.js';
-import { failure, type ModelFailure, Problem, RejectedInput, UnusableAnswer } from './problem.js';
+import { failure, MODEL_FAILURES, type ModelFailure, Problem, RejectedInput, UnusableAnswer } from './problem.js';
 
 export interface Usage { inputTokens: number; outputTokens: number }
 export interface Completion extends Usage { json: unknown }
@@ -49,7 +49,7 @@ export const bring = {
     name: given.name, instant: given.instant === true, embed: (texts) => Effect.tryPromise({ try: () => given.embed(texts), catch: (e) => failure(given.name, e) }),
   }),
   reranker: (given: Reranker): Rereads => ({
-    name: given.name, isReady: () => given.ready, score: (question, passages) => Effect.promise(() => given.score(question, passages)),
+    name: given.name, isReady: () => given.ready, score: (question, passages) => Effect.tryPromise({ try: () => given.score(question, passages), catch: (e) => failure(given.name, e) }).pipe(Effect.catchTag(MODEL_FAILURES, () => Effect.succeed(null))),
   }),
 };
 
@@ -84,7 +84,7 @@ export function embedderFrom(spec: string, { openai: chat, embeddings }: Provide
   });
 }
 /** A setting names a model that there is no way to. */
-export class UnknownModel extends Schema.TaggedError<UnknownModel>()('UnknownModel', { message: Schema.String }) {}
+export class UnknownModel extends Schema.TaggedError<UnknownModel, { readonly brand: unique symbol }>()('UnknownModel', { message: Schema.String }) {}
 
 function split(spec: string): [string, string] {
   const i = spec.indexOf('/');
@@ -188,12 +188,10 @@ const readProblem = Schema.decodeUnknownResult(dropping({ error: Schema.Union([S
 const REJECTED = [400, 413, 422];
 const post = Effect.fnUntraced(function* <S extends Schema.ConstraintDecoder<unknown>>(name: string, url: string, headers: Record<string, string>, body: object, shape: S) {
   const { status, ok, text } = yield* Effect.tryPromise({
-    try: async (signal) => {
-      const res = await fetch(url, {
-        method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body), signal: AbortSignal.any([signal, AbortSignal.timeout(TIMEOUT_MS)]),
-      });
-      return { status: res.status, ok: res.ok, text: await res.text() };
-    },
+    // One step, so that whoever stops waiting also stops an answer that is only half here.
+    try: (signal) => fetch(url, {
+      method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body), signal: AbortSignal.any([signal, AbortSignal.timeout(TIMEOUT_MS)]),
+    }).then((res) => res.text().then((text) => ({ status: res.status, ok: res.ok, text }))),
     catch: (e) => failure(name, e),
   });
   const { host } = new URL(url);

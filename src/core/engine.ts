@@ -11,20 +11,22 @@ import {
 import { visible, wordPrefix, type View } from './access.js';
 import type { Principal } from './connections.js';
 import { Database } from '@agent-kit/database/effect';
-import { Effect, Stream } from 'effect';
+import { Clock, DateTime, Effect, Schema, Stream } from 'effect';
 import { Conflict, Forbidden, Invalid, NotFound } from '../errors.js';
 import { asUser, type InOneMemory, oneWriter, query } from './db.js';
 import { closeFacts, factVector, insertFact, newId } from './facts.js';
 import { SAME_WORDS, factIsGone, mark, markFacts, markSession, turnIsGone } from './gone.js';
-import { taking } from '../input.js';
+import { read } from '../input.js';
 import { embedRows } from './meaning.js';
+import { MODEL_FAILURES } from './problem.js';
 import { mutedIn } from './muting.js';
 import { EVENT_COLUMNS, FACT_COLUMNS, MAX_ASSISTANT_CHARS, MAX_USER_CHARS, toEvent, toFact, type EventRow, type FactRow } from './records.js';
 import { type Models, search } from './search.js';
-import { clean, day, estimateTokens, factHash, factText, hashText, oneLine, toVector, wrap } from './text.js';
+import { clean, dateAt, day, estimateTokens, factHash, factText, hashText, oneLine, toVector, wrap } from './text.js';
 import { exportLines as linesOf, exportMarkdown as markdownOf, restore as putBack } from './transfer.js';
 
 /** What callers send, as it is meant. A wrong call is refused before anything happens. */
+const taking = <S extends Schema.ConstraintDecoder<unknown>>(schema: S) => { const of = read(schema); return (input: unknown) => Effect.fromResult(of(input)); };
 const taken = {
   EventInput: taking(EventInput), FactInput: taking(FactInput), FactChange: taking(FactChange),
   BriefQuery: taking(BriefQuery), RecallQuery: taking(RecallQuery), SavedRecord: taking(SavedRecord),
@@ -56,7 +58,7 @@ export function memoryOf(db: Database['Service'], models: Models, who: Principal
   const write = <A, E>(work: Effect.Effect<A, E, InOneMemory>) => Effect.andThen(must('write'), run(Effect.gen(function* () {
     yield* oneWriter;
     const done = yield* work;
-    if (models.embedder.instant) yield* Effect.orDie(embedRows(query, models.embedder, 200, who.userId));
+    if (models.embedder.instant) yield* embedRows(query, models.embedder, 200, who.userId).pipe(Effect.catchTag(MODEL_FAILURES, Effect.die));
     return done;
   })));
   const audit = (action: string, ids: string[]) =>
@@ -77,13 +79,14 @@ export function memoryOf(db: Database['Service'], models: Models, who: Principal
       let now = 0;
       for (const e of events) {
         // Never the same moment twice, or turns reported without a time would lose their order.
-        now = Math.max(now + 1, Date.now());
+        const clock = yield* Clock.currentTimeMillis;
+        now = Math.max(now + 1, clock);
         const user = clean(e.user, MAX_USER_CHARS);
         const assistant = clean(e.assistant, MAX_ASSISTANT_CHARS);
         if (!user && !assistant) continue;
         const platform = imported ? (e.platform ?? imported.platform) : who.platform;
         const key = `${platform}:${e.session}:${e.turn}`;
-        const at = e.at && e.at.getTime() <= Date.now() + 60_000 ? e.at : new Date(now);
+        const at = e.at && e.at.getTime() <= clock + 60_000 ? e.at : dateAt(now);
         const textHash = hashText(user, assistant);
         const trust = e.external ? TRUST.external : imported ? TRUST.agent : TRUST.user;
         const space = imported?.space ?? who.writeSpace;
@@ -138,10 +141,10 @@ export function memoryOf(db: Database['Service'], models: Models, who: Principal
       if (imported && (yield* factIsGone(who.userId, { space, project: f.project ?? null, text: f.text, since: f.since ?? null }))) return yield* new Conflict({ message: 'The user erased, forgot or replaced this fact.' });
       const id = yield* insertFact({
         userId: who.userId, clientId: who.clientId, platform: imported?.platform ?? who.platform, space,
-        project: f.project ?? null, text: f.text, kind: f.kind, trust, since: f.since ?? new Date(), requireActive: who.delegated === true, replaces: f.replaces, sources: [], distilledBy: null, muted: view.muted,
+        project: f.project ?? null, text: f.text, kind: f.kind, trust, since: f.since ?? (yield* DateTime.nowAsDate), requireActive: who.delegated === true, replaces: f.replaces, sources: [], distilledBy: null, muted: view.muted,
       });
       yield* audit('remember', [id]);
-      const now = new Date().toISOString();
+      const now = (yield* DateTime.nowAsDate).toISOString();
       const answer: Fact = blind ? {
         id, text: factText(f.text), kind: f.kind, status: 'active', space, project: f.project ?? null, trust: trustName(trust), platform: who.platform, client: who.clientId,
         since: f.since?.toISOString() ?? now, until: null, replacedBy: null, disputes: null, createdAt: now, sources: [],
@@ -184,7 +187,7 @@ export function memoryOf(db: Database['Service'], models: Models, who: Principal
       const project = change.project === undefined ? old.project : change.project;
       // The user has chosen: neither the fact it contradicted nor a rejected wording stays open.
       const settle = Effect.fnUntraced(function* (winner: string) {
-        if (old.disputes) yield* closeFacts(who.userId, [old.disputes].filter((x) => x !== winner), winner, new Date(), who.clientId);
+        if (old.disputes) yield* closeFacts(who.userId, [old.disputes].filter((x) => x !== winner), winner, yield* DateTime.nowAsDate, who.clientId);
         yield* query(`update facts set status = 'superseded', until = greatest(since, now()), replaced_by = $3, disputes = null where user_id = $1 and id = $2 and id <> $3 and status = 'disputed'`, [who.userId, id, winner]);
       });
       const hash = hashText(text);
@@ -193,7 +196,7 @@ export function memoryOf(db: Database['Service'], models: Models, who: Principal
         const sources = (yield* query<{ event_id: string }>('select event_id from fact_sources where user_id = $1 and fact_id = $2', [who.userId, id])).rows.map((r) => r.event_id);
         const next = yield* insertFact({
           userId: who.userId, clientId: who.clientId, platform: who.platform, space: old.space, project, text, kind,
-          trust: TRUST.confirmed, since: new Date(), replaces: [id], sources, distilledBy: null, muted: view.muted,
+          trust: TRUST.confirmed, since: yield* DateTime.nowAsDate, replaces: [id], sources, distilledBy: null, muted: view.muted,
         });
         yield* settle(next);
         yield* audit('revise', [id, next]);
@@ -363,7 +366,7 @@ export function memoryOf(db: Database['Service'], models: Models, who: Principal
       if (!rows.length) return yield* new NotFound({ message: 'Nothing there to erase.' });
       const receipt = yield* erase(rows.map((r) => r.id), []);
       // What was said until now, also what never got here. The conversation may go on.
-      if ('session' in which) yield* markSession(who.userId, which.platform, which.session, new Date(rows.reduce((last, r) => Math.max(last, r.at.getTime()), Date.now())));
+      if ('session' in which) yield* markSession(who.userId, which.platform, which.session, dateAt(rows.reduce((last, r) => Math.max(last, r.at.getTime()), yield* Clock.currentTimeMillis)));
       return receipt;
     }));
   });
