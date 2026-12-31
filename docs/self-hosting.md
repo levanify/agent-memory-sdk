@@ -59,9 +59,20 @@ Where Agent Access counts credits for organizations, distilling uses them. The m
 | Azure | Container Apps | Database for PostgreSQL, Flexible Server | add `VECTOR` to the server parameter `azure.extensions` first |
 | Google Cloud | Cloud Run, with CPU always allocated and at least one instance | Cloud SQL for PostgreSQL | available |
 
-The background work runs inside the container, so do not let it scale to zero. The database user must be able to create a role and the extension, which the provider's admin user can. It does not need to be a superuser. Add `?sslmode=verify-full` to the database address where your provider supports it. Health check: `GET /healthz`.
+The background work runs inside the container, so do not let it scale to zero. Add `?sslmode=verify-full` to the database address where your provider supports it. Health check: `GET /healthz`.
 
-We tested the container with Compose, and the database as an ordinary admin role. We have not run it on each of these clouds.
+The database needs a login of its own that owns it and has `CREATEROLE`. It needs no other rights, but pgvector is often left to an admin. Your admin runs this once:
+
+```sql
+create role agent_memory login createrole password '...';
+create database agent_memory owner agent_memory;
+\c agent_memory
+create extension vector;
+```
+
+If another login on the same server already runs Agent Memory, also run `grant agent_memory_app to agent_memory with admin option;`. A pooler such as PgBouncer may stand in between, also in transaction mode. Several containers may start at the same moment.
+
+We tested the container with Compose, and the database with a login that only owns it. We have not run it on each of these clouds.
 
 ## Settings
 
@@ -77,7 +88,7 @@ We tested the container with Compose, and the database as an ordinary admin role
 | `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` | For the above. Without a key, nothing is sent to these two providers. |
 | `OPENAI_BASE_URL`, `ANTHROPIC_BASE_URL` | A compatible server of your own, such as Ollama, vLLM or a gateway. `OPENAI_EMBED_BASE_URL` and `OPENAI_EMBED_API_KEY` override it for embeddings. |
 | `AGENT_MEMORY_MONTHLY_TOKENS` | Distilling limit per person per month. Default 5,000,000; `none` for no limit. |
-| `AGENT_MEMORY_DB_POOL` | Database connections per container. Default 10. |
+| `AGENT_MEMORY_DB_POOL` | Most database connections per container. Default 5. |
 | `AGENT_MEMORY_CREDITS` | Credits for a million tokens of distilling, in and out. Default `100/500`. |
 
 ### On your own computer

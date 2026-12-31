@@ -10,7 +10,8 @@ RANDOM_TIMES=30 pnpm vitest run tests/random.test.ts --test-timeout=500000   # m
 ```
 
 You need the Node version in `.node-version`, and Chrome for `tests/panel.test.ts`, or another browser named in `CHROMIUM`. Tests
-use an embedded Postgres. `TEST_DATABASE_URL=postgres://...` runs them on a server. No test calls a real model.
+use an embedded Postgres. `TEST_DATABASE_URL=postgres://...` runs them on a server, with a login that only owns its database and
+behind a pooler in transaction mode (`tests/pooler.ts`), as the hosted service does. No test calls a real model.
 
 [docs/architecture.md](docs/architecture.md) explains why things are as they are. Staying small is a goal: no new dependency, layer
 or option without a present need.
@@ -68,5 +69,5 @@ These need judgment:
   check.
 - A bug fix starts with a test that fails without it. Commits read `type(scope): subject`.
 - Releases are plain numbers. Raise the version in `package.json`, `src/version.ts` and both `plugins/agent-memory/.*-plugin/plugin.json`,
-  write what changed for users in `CHANGELOG.md`, merge, and push the tag `v0.9.0`.
+  write what changed for users in `CHANGELOG.md`, merge, and push the tag `v0.10.0`.
 - `scripts/standard.mjs` and `.github/workflows/guard.yml` are copies from agent-kit. Change them there.
