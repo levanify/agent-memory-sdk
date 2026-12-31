@@ -11,4 +11,7 @@
 !skills
 !models
 !vendor
+!scripts
+scripts/*
+!scripts/pages.mjs
 web/dev

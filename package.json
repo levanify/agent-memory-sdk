@@ -17,22 +17,20 @@
   },
   "files": [
     "dist",
-    "web",
-    "!web/dev",
     "skills",
     "plugins",
     "models"
   ],
   "scripts": {
-    "build": "tsc -p tsconfig.build.json",
-    "typecheck": "effect-tsgo tsc -p .",
+    "build": "tsc -p tsconfig.build.json && node scripts/pages.mjs",
+    "typecheck": "effect-tsgo tsc -p . && effect-tsgo tsc -p web",
     "lint": "oxlint --deny-warnings src tests evals web",
     "test": "vitest run",
-    "test:database": "vitest run --exclude tests/panel.test.ts --exclude tests/cli.test.ts",
+    "test:database": "vitest run --exclude tests/panel.test.ts --exclude tests/dashboard.test.ts --exclude tests/cli.test.ts",
     "bench": "node scripts/bench.mjs tsx evals/evidence.ts",
     "check": "node scripts/standard.mjs && node scripts/bench.mjs --check && pnpm run lint && pnpm run typecheck && pnpm test",
     "dev": "tsx src/cli.ts serve",
-    "prepack": "tsc -p tsconfig.build.json"
+    "prepack": "pnpm run build"
   },
   "engines": {
     "node": ">=26"

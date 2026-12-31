@@ -67,6 +67,7 @@ jobs:
           agent-memory remember "Uses metric units"
           agent-memory recall "kilometres or miles" | tee /dev/stderr | grep -q "Uses metric units"
           curl -fsS http://127.0.0.1:7490/ | grep -q "<html"
+          curl -fsS http://127.0.0.1:7490/js/update.js | grep -q "export function update"
           agent-memory connect codex
           agent-memory status
           agent-memory stop
@@ -79,6 +80,7 @@ jobs:
           printf 'POSTGRES_PASSWORD=%s\nOWNER_KEY=%s\n' "$(openssl rand -hex 24)" "$key" > .env
           docker compose up -d --build --wait
           memory() { docker compose exec -T -e AGENT_MEMORY_OWNER_KEY="$key" -e AGENT_MEMORY_HOME=/tmp/m server agent-memory "$@"; }
+          curl -fsS http://127.0.0.1:7490/js/update.js | grep -q "export function update"
           memory login http://127.0.0.1:7490
           memory remember "Uses metric units"
           docker compose restart server

@@ -56,7 +56,7 @@ const server = Effect.fnUntraced(function* (env: NodeJS.ProcessEnv, defaults: De
   yield* Effect.gen(function* () {
     const services = yield* Layer.buildWithScope(memories(s, env), behind);
     const all = yield* Effect.context<People>();
-    const app = yield* memoryApp({ origin: s.origin, webDir: fileURLToPath(new URL('../../web', import.meta.url)) });
+    const app = yield* memoryApp({ origin: s.origin, webDir: fileURLToPath(new URL(import.meta.url.endsWith('.ts') ? '../../web' : '../web', import.meta.url)) });
     const handle = handlerOf(app);
     yield* Deferred.succeed(answer, (request, peer) => handle(request, peer).pipe(Effect.provide(services), Effect.provide(all)));
     yield* Effect.flatMap(Memories, ({ work }) => Effect.forkIn(work, behind)).pipe(Effect.provide(services));

@@ -1,0 +1,6 @@
+{
+  // The pages run in a browser, so they have its names, which the server must not use by mistake.
+  "extends": "../tsconfig.json",
+  "compilerOptions": { "lib": ["ES2024", "DOM", "DOM.Iterable"] },
+  "include": ["**/*.ts"]
+}

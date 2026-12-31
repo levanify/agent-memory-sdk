@@ -53,5 +53,12 @@ it('settings are read in few places', () => {
 });
 
 it('the dashboard never turns text into markup', () => {
-  expect(having('web/', /\b(?:innerHTML|outerHTML|insertAdjacentHTML|document\.write)\b/), 'Use h() from web/js/dom.js: what somebody remembered is always text.').toEqual([]);
+  expect(having('web/', /\b(?:innerHTML|outerHTML|insertAdjacentHTML|document\.write)\b/), 'Use h() from web/js/markup.ts: what somebody remembered is always text.').toEqual([]);
+  expect(having('web/', /\b(?:createElement|setAttribute|DOMParser|createContextualFragment|srcdoc)\b/), 'Return markup from h(). Only draw.ts makes elements of it.').toEqual(['web/js/draw.ts']);
+});
+
+it('the model of the dashboard needs no browser', () => {
+  const pure = code('web/js/').filter(({ file }) => !/\/(?:api|app|draw|perform)\.ts$/.test(file));
+  expect(pure.length).toBeGreaterThan(10);
+  expect(pure.filter(({ text }) => /\b(?:document|window|location|history|localStorage|navigator)\.[a-z]|\b(?:fetch|setTimeout)\(/.test(text)).map(({ file }) => file), 'Return a command from update(), and carry it out in app.ts or perform.ts.').toEqual([]);
 });

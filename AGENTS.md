@@ -88,12 +88,13 @@ or option without a present need.
 | How turns become facts | `src/core/distill.ts` |
 | What was erased or forgotten, and what muting undoes | `src/core/gone.ts` and `src/core/muting.ts` |
 | A table, column or index | a new entry at the end of `MIGRATIONS` in `src/core/schema.ts` |
-| What an agent reads of a tool | `src/server/mcp.ts` |
+| What an agent reads of a tool | `src/server/tools.ts` |
 | What Agent Access is told of what agents do | `src/server/doing.ts` |
-| The panel beside a chat | `web/panel.js` |
-| The dashboard | `web/js/` |
-| An address of the API | `src/server/http.ts`, `MemoryClient` in `src/client/index.ts`, `docs/http-api.md` |
-| A setting | `settingsFromEnv` in `src/server/main.ts`, `docs/self-hosting.md`, and `SETTINGS` in `src/cli/local.ts` unless it is a secret or only for servers, or a restart loses it |
+| The panel beside a chat | `web/panel.ts` |
+| What the dashboard does | `update()` in `web/js/update.ts`, from the model and the messages in `model.ts` |
+| How the dashboard looks | `web/js/pages/`, which give back markup from `h()`. `node web/dev/mock-server.mjs` shows it with sample data |
+| An address of the API | `src/server/api.ts`, `MemoryClient` in `src/client/index.ts`, `docs/http-api.md` |
+| A setting | `src/settings.ts`, `docs/self-hosting.md`, and `SETTINGS` in `src/cli/local.ts` unless it is a secret or only for servers, or a restart loses it |
 | A platform with hooks | `src/adapters/hosts/<id>.ts`, then `HOST_IDS` in `hosts/types.ts` and `hosts/index.ts`. The compiler and tests name the rest. Add it to the table in the README too, link the vendor's documentation, and say what you have seen running |
 | Reading another program's history | `src/importers/<name>.ts` and `index.ts`, the most specific one first. Count what you leave out with `skip()` |
 | What goes to the log or to a person when something breaks | `src/core/problem.ts` |

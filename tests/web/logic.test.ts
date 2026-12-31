@@ -1,6 +1,5 @@
 import { Schema } from 'effect';
 import { describe, expect, it } from 'vitest';
-// @ts-expect-error The dashboard is plain browser JavaScript and ships without type declarations.
 import * as logic from '../../web/js/logic.js';
 import { HOST_IDS } from '../../src/adapters/hosts/types.js';
 import { FactKind, SpaceName, MAX_FACT_CHARS, TRUST } from '../../src/types.js';
@@ -10,17 +9,11 @@ const at = (day: number, hour = 12, month = 11, year = 2026) => new Date(year, m
 
 describe('grouping memories', () => {
   it('knows every kind the server has, and the same length limit', () => {
-    expect(logic.KINDS.map((k: { kind: string }) => k.kind).sort()).toEqual([...FactKind.literals].sort());
+    expect(logic.KINDS.map((k) => k.kind).sort()).toEqual([...FactKind.literals].sort());
     expect(logic.MAX_FACT_CHARS).toBe(MAX_FACT_CHARS);
   });
   it('offers every platform that has hooks a key that may send conversations', () => {
-    expect(logic.PLATFORMS.filter((p: { channel: string }) => p.channel === 'hook').map((p: { id: string }) => p.id).sort()).toEqual([...HOST_IDS].sort());
-  });
-  it('orders groups preferences first, keeps the order inside, and drops empty groups', () => {
-    const facts = [{ id: 1, kind: 'note' }, { id: 2, kind: 'preference' }, { id: 3, kind: 'note' }];
-    const groups = logic.groupByKind(facts);
-    expect(groups.map((g: { title: string }) => g.title)).toEqual(['Preferences', 'Notes']);
-    expect(groups[1].facts.map((f: { id: number }) => f.id)).toEqual([1, 3]);
+    expect(logic.PLATFORMS.filter((p) => p.channel === 'hook').map((p) => p.id).sort()).toEqual([...HOST_IDS].sort());
   });
   it('has words for every trust level and treats an unknown one as the least trusted', () => {
     const words = Object.keys(TRUST).map((t) => logic.trustLabel(t).short);
@@ -33,7 +26,7 @@ describe('routes', () => {
   it('reads views, arguments and filters', () => {
     expect(logic.parseRoute('#/timeline/codex/a%2Fb%20c?space=work')).toEqual({ view: 'timeline', args: ['codex', 'a/b c'], params: { space: 'work' } });
   });
-  it.each(['', '#', '#/', '#/nope/x?y=1', null])('goes home for %j', (hash) => {
+  it.each(['', '#', '#/', '#/nope/x?y=1'])('goes home for %j', (hash) => {
     expect(logic.parseRoute(hash)).toEqual({ view: 'memory', args: [], params: {} });
   });
   it('survives a broken escape', () => {
@@ -86,20 +79,20 @@ describe('dates and words', () => {
 });
 
 describe('timeline lanes', () => {
-  const session = (platform: string, day: number) => ({ platform, session: `${platform}-${day}`, lastAt: at(day) });
-  const draw = (cells: { stop: boolean; up: boolean; down: boolean }[]) => cells.map((c) => (c.stop ? 'o' : c.up && c.down ? '|' : ' ')).join('');
+  const session = (platform: string, day: number) => ({ platform, session: `${platform}-${day}`, project: null, space: 'personal', title: '', turns: 1, firstAt: at(day), lastAt: at(day) });
+  const draw = (cells: readonly logic.Cell[]) => cells.map((c) => (c.stop ? 'o' : c.up && c.down ? '|' : ' ')).join('');
 
   it('runs a line from the newest to the oldest stop of each platform, through other rows and day headings', () => {
     const { lanes, days } = logic.layoutTimeline([session('codex', 24), session('claude-code', 24), session('zeta', 23), session('codex', 20)], now);
     expect(lanes).toEqual(['claude-code', 'codex', 'zeta']);
-    expect(days.map((d: { label: string }) => d.label)).toEqual(['Today', 'Yesterday', 'Sunday 20 Dec']);
-    expect(days.map((d: { rows: { cells: never[] }[] }) => d.rows.map((r) => draw(r.cells)))).toEqual([[' o ', 'o| '], [' |o'], [' o ']]);
-    expect(days.map((d: { cells: never[] }) => draw(d.cells))).toEqual(['   ', ' | ', ' | ']);
+    expect(days.map((d) => d.label)).toEqual(['Today', 'Yesterday', 'Sunday 20 Dec']);
+    expect(days.map((d) => d.rows.map((r) => draw(r.cells)))).toEqual([[' o ', 'o| '], [' |o'], [' o ']]);
+    expect(days.map((d) => draw(d.cells))).toEqual(['   ', ' | ', ' | ']);
   });
   it('ends the line at the first and last stop', () => {
     const { days } = logic.layoutTimeline([session('codex', 24), session('codex', 23)], now);
-    expect(days[0].rows[0].cells[0]).toMatchObject({ stop: true, up: false, down: true });
-    expect(days[1].rows[0].cells[0]).toMatchObject({ stop: true, up: true, down: false });
+    expect(days[0]?.rows[0]?.cells[0]).toMatchObject({ stop: true, up: false, down: true });
+    expect(days[1]?.rows[0]?.cells[0]).toMatchObject({ stop: true, up: true, down: false });
   });
   it('has nothing to draw for nothing', () => {
     expect(logic.layoutTimeline([], now)).toEqual({ lanes: [], days: [] });

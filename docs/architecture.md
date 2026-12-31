@@ -9,7 +9,7 @@ src/server/       HTTP and MCP, and who is calling. No rules about memory.
 src/adapters/     what is installed into each agent, and the hook it runs
 src/client/       library for your own agent
 src/importers/    readers for old histories
-web/              the dashboard, and the panel for chat apps: plain files, no build step
+web/              the dashboard, and the panel for chat apps: TypeScript without a framework. `pnpm build` takes the types off
 ```
 
 Imports go one way, and `pnpm run lint` refuses the others. `types.ts` imports nothing of ours. `core/` does not know HTTP. `server/` uses `core/`. `client/` depends on nothing but types, because hooks load it before every prompt. `adapters/` and `importers/` use the client or plain data, never the engine.
