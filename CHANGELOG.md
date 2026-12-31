@@ -29,6 +29,7 @@ For programs that run memory inside themselves:
 - `service.db` gives numbers for `numeric` columns, and with a Postgres server for `bigint` too, no longer text. Its values have a
   type: `unknown[]` does not compile.
 - `Service.open` refuses at once when `people` is missing.
+- `exportLines()` is for `for await`. It no longer has a `next()` of its own.
 - `createApp` gives `fetch`, `request` and `routes`, and is no longer a Hono app. `database` takes an address or a layer with the
   database, no longer an open one.
 - The pages are in `dist/web`, no longer in `web`. Give that as `webDir`.
