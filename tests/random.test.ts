@@ -1,5 +1,5 @@
 /** What must hold for any input, tried with input that nobody thought of. `RANDOM_TIMES=30` tries as many times more; CI does at night. */
-import { Schema } from 'effect';
+import { Effect, Schema, Stream } from 'effect';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import * as fc from 'fast-check';
@@ -10,7 +10,7 @@ import type { Memory } from '../src/runtime.js';
 import type { Distiller } from '../src/core/models.js';
 import { clean, wrap } from '../src/core/text.js';
 import { days } from '../src/core/when.js';
-import { importers, newStats } from '../src/importers/index.js';
+import { IMPORTERS, importers, newStats } from '../src/importers/index.js';
 import { EventInput, type SavedRecord } from '../src/types.js';
 import { snapshot, tempHome } from './adapters/helpers.js';
 import { fact, openTest } from './helpers.js';
@@ -292,7 +292,7 @@ it('no stored text can end the block that an agent is told not to obey', async (
 it('the days of a question are a span or nothing', async () => {
   const word = fc.constantFrom('last', 'in', 'on', 'ago', 'a', 'couple of', 'two', '31', '999', '2024', 'day', 'weeks', 'months', 'years', 'friday', 'february', 'yesterday', 'may');
   await fc.assert(fc.property(fc.array(word, { maxLength: 7 }), (words) => {
-    const span = days(words.join(' '));
+    const span = days(words.join(' '), new Date());
     if (span) expect(span.from.getTime()).toBeLessThan(span.to.getTime());
   }), times(500));
 });
@@ -305,14 +305,14 @@ const known = fc.constantFrom('user', 'assistant', 'human', 'text', 'attachment'
 const like: fc.Arbitrary<unknown> = fc.letrec((again) => ({ node: fc.oneof({ maxDepth: 4 }, known, json, fc.dictionary(key, again('node'), { maxKeys: 6 }), fc.array(again('node'), { maxLength: 3 })) })).node;
 
 it('a damaged or foreign file never stops an import, and yields only what the server takes', () => fc.assert(fc.asyncProperty(
-  fc.constantFrom(...Object.keys(importers)), fc.array(fc.oneof(like.map((v) => JSON.stringify(v)), fc.string()), { maxLength: 8 }), async (kind, lines) => {
+  fc.constantFrom(...IMPORTERS), fc.array(fc.oneof(like.map((v) => JSON.stringify(v)), fc.string()), { maxLength: 8 }), async (kind, lines) => {
     const folder = tempHome();
     const file = join(folder, kind === 'chatgpt' || kind === 'claude' ? 'conversations.json' : kind === 'markdown' ? 'notes.md' : 'rollout-1.jsonl');
     writeFileSync(file, kind === 'chatgpt' || kind === 'claude' ? `[${lines.join(',')}]` : lines.join('\n'));
-    for (const { detect } of Object.values(importers)) expect(typeof await detect(file)).toBe('boolean');
+    for (const { detect } of Object.values(importers)) expect(typeof await Effect.runPromise(detect(file))).toBe('boolean');
     try {
-      for await (const batch of importers[kind]!.read(file, { stats: newStats() })) for (const e of batch.events ?? []) expect(Schema.decodeUnknownResult(EventInput)(e)).toMatchObject({ _tag: 'Success' });
-    } catch (e) { expect((e as Error).name, String((e as Error).stack)).toBe('Error'); } finally { rmSync(folder, { recursive: true, force: true }); }
+      for await (const batch of Stream.toAsyncIterable(importers[kind].read(file, { stats: newStats() }))) for (const e of batch.events ?? []) expect(Schema.decodeUnknownResult(EventInput)(e)).toMatchObject({ _tag: 'Success' });
+    } catch (e) { expect((e as Error).name, String((e as Error).stack)).toBe('NotReadable'); } finally { rmSync(folder, { recursive: true, force: true }); }
   }), times(150)));
 
 /** What a host reads, holding anything at all beside what connect adds. */

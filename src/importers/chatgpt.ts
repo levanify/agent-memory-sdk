@@ -5,7 +5,8 @@
  *   https://github.com/mohamed-chs/convoviz/blob/main/docs/dev/export-format.md   (shards, missing `children`, channels)
  *   https://github.com/mohamed-chs/convoviz/blob/main/src/convoviz/chatgpt/parse.py   (hidden and tool messages, preambles)
  */
-import { batches, isObject, list, newStats, obj, skip, str, toDate, turnItem, type Importer, type ImportStats, type Item, type Json, type Turn } from './common.js';
+import { Effect, Stream } from 'effect';
+import { batches, broken, isObject, list, newStats, obj, parse, skip, str, toDate, turnItem, type Importer, type ImportStats, type Item, type Json, type Turn } from './common.js';
 import { branch, conversationFiles, conversations, exportFiles, latestLeaf, looksLike } from './export-files.js';
 
 const THINKING = new Set(['thoughts', 'reasoning_recap']);
@@ -17,7 +18,7 @@ const unmark = (text: string): string => text
   .replace(/\uE200([^\uE200\uE201]*)\uE201/g, (_, mark: string) => {
     const [kind, payload = ''] = mark.split('\uE202');
     if (kind !== 'entity') return '';
-    try { return str(list(JSON.parse(payload))[1]); } catch { return ''; }
+    return str(list(parse(payload))[1]);
   })
   .replace(/[\uE200-\uE204]/g, '');
 
@@ -77,14 +78,14 @@ function* readConversation(c: Json, stats: ImportStats): Generator<Item> {
   if (!found) skip(stats, 'conversation without prompts');
 }
 
-async function* readAll(path: string, stats: ImportStats): AsyncGenerator<Item> {
-  const files = conversationFiles(await exportFiles(path, stats));
-  if (!files.length) throw new Error('No conversations.json here. Give the zip OpenAI sent, or the folder it unpacks to.');
-  for await (const conversation of conversations(files, stats)) yield* readConversation(conversation, stats);
-}
+const readAll = (path: string, stats: ImportStats) => Stream.unwrap(Effect.map(exportFiles(path, stats), (all) => {
+  const files = conversationFiles(all);
+  if (!files.length) return Stream.fail(broken('No conversations.json here. Give the zip OpenAI sent, or the folder it unpacks to.'));
+  return Stream.flatMap(conversations(files, stats), (conversation) => Stream.fromIterable(readConversation(conversation, stats)));
+}));
 
 export const chatgpt: Importer = {
   describe: 'ChatGPT data export (zip or folder)',
   detect: (path) => looksLike(path, (c) => isObject(c.mapping)),
-  read: (path, { stats = newStats() } = {}) => batches(readAll(path, stats), stats),
+  read: (path, { stats = newStats() } = {}) => readAll(path, stats).pipe(batches(stats)),
 };

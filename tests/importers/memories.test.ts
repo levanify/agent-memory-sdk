@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { Effect } from 'effect';
 import { detectImporter, importers } from '../../src/importers/index.js';
 import { folder, jsonl, run, zip } from './helpers.js';
 
@@ -81,11 +82,11 @@ describe('detectImporter', () => {
     ['agent-memory', { 'x.jsonl': jsonl({ type: 'agent-memory', version: 1 }) }, 'x.jsonl'],
     [undefined, { 'photo.jpg': 'x' }], [undefined, { 'x.zip': 'broken' }, 'x.zip'],
   ])('%s', async (name, files, inside = '') => {
-    expect(await detectImporter(`${folder(files)}/${inside}`)).toBe(name);
+    expect(await Effect.runPromise(detectImporter(`${folder(files)}/${inside}`))).toBe(name);
   });
 
   it('describes every importer, and says when a path does not exist', async () => {
     expect(Object.values(importers).every((i) => i.describe.length > 5)).toBe(true);
-    await expect(detectImporter('/no/such/place')).rejects.toThrow('ENOENT');
+    await expect(Effect.runPromise(detectImporter('/no/such/place'))).rejects.toThrow('ENOENT');
   });
 });

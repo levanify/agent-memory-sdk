@@ -10,7 +10,8 @@
  * and agrees with https://docs.rs/pond-db/0.3.2/src/pond/adapter/claude_ai_export.rs.html.
  */
 import { basename } from 'node:path';
-import { batches, isObject, list, newStats, obj, reason, skip, str, toDate, turnItem, type Importer, type ImportStats, type Item, type Json, type Turn } from './common.js';
+import { Effect, Stream } from 'effect';
+import { batches, broken, countBroken, isObject, list, newStats, obj, skip, str, toDate, turnItem, type Importer, type ImportStats, type Item, type Json, type Turn } from './common.js';
 import { branch, conversationFiles, conversations, exportFiles, jsonItems, latestLeaf, looksLike, type ExportFile } from './export-files.js';
 import { factsIn, readSmall } from './markdown.js';
 
@@ -76,39 +77,30 @@ function memoryFiles(files: ExportFile[]): { json: ExportFile[]; markdown: Expor
   };
 }
 
-async function* readMemory(files: ExportFile[], stats: ImportStats): AsyncGenerator<Item> {
+const readMemory = (files: ExportFile[], stats: ImportStats) => {
   const { json, markdown } = memoryFiles(files);
-  for (const file of json) {
+  const inJson = Stream.fromIterable(json).pipe(Stream.flatMap((file) => {
     stats.files++;
-    try {
-      for await (const value of jsonItems(await file.open(), stats)) {
-        const memory = obj(value);
-        for (const fact of factsIn(str(memory.conversations_memory), { name: 'summary' }, stats)) yield { fact };
-        for (const entry of list(memory.memory_files).map(obj)) {
-          for (const fact of factsIn(str(entry.content), { name: basename(str(entry.path)), modified: toDate(entry.updated_at) }, stats)) yield { fact };
-        }
-      }
-    } catch (e) {
-      skip(stats, `unreadable file (${reason(e)})`);
-    }
-  }
-  for (const file of markdown) {
+    return file.content.pipe(jsonItems(stats), countBroken(stats));
+  }), Stream.map(obj), Stream.flatMap((memory) => Stream.fromIterable([
+    ...factsIn(str(memory.conversations_memory), { name: 'summary' }, stats),
+    ...list(memory.memory_files).map(obj).flatMap((entry) => factsIn(str(entry.content), { name: basename(str(entry.path)), modified: toDate(entry.updated_at) }, stats)),
+  ])));
+  const inMarkdown = Stream.fromIterable(markdown).pipe(Stream.flatMap((file) => {
     stats.files++;
-    const text = await readSmall(file.open, stats);
-    for (const fact of factsIn(text, { name: basename(file.name), modified: file.modified }, stats)) yield { fact };
-  }
-}
+    return Stream.fromIterableEffect(Effect.map(readSmall(file.content, stats), (text) => factsIn(text, { name: basename(file.name), modified: file.modified }, stats)));
+  }));
+  return Stream.concat(inJson, inMarkdown).pipe(Stream.map((fact): Item => ({ fact })));
+};
 
-async function* readAll(path: string, stats: ImportStats): AsyncGenerator<Item> {
-  const files = await exportFiles(path, stats);
+const readAll = (path: string, stats: ImportStats) => Stream.unwrap(Effect.map(exportFiles(path, stats), (files) => {
   const chats = conversationFiles(files);
   const memory = memoryFiles(files);
   if (!chats.length && !memory.json.length && !memory.markdown.length) {
-    throw new Error('No conversations.json or memory files here. Give the zip Anthropic sent, or the folder it unpacks to.');
+    return Stream.fail(broken('No conversations.json or memory files here. Give the zip Anthropic sent, or the folder it unpacks to.'));
   }
-  for await (const conversation of conversations(chats, stats)) yield* readConversation(conversation, stats);
-  yield* readMemory(files, stats);
-}
+  return Stream.concat(Stream.flatMap(conversations(chats, stats), (conversation) => Stream.fromIterable(readConversation(conversation, stats))), readMemory(files, stats));
+}));
 
 export const claude: Importer = {
   describe: 'Claude data or memory export (zip or folder)',
@@ -117,5 +109,5 @@ export const claude: Importer = {
     const { json, markdown } = memoryFiles(files);
     return json.length > 0 || (/\.zip$/i.test(path) && markdown.length > 0);
   }),
-  read: (path, { stats = newStats() } = {}) => batches(readAll(path, stats), stats),
+  read: (path, { stats = newStats() } = {}) => readAll(path, stats).pipe(batches(stats)),
 };

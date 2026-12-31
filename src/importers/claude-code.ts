@@ -8,9 +8,9 @@
  *   https://unpkg.com/@anthropic-ai/claude-agent-sdk/sdk.d.ts  (SDKMessageOrigin: what `origin.kind` can say)
  * Subagents write to <session id>/subagents/agent-<id>.jsonl: https://code.claude.com/docs/en/sub-agents
  */
-import { stat } from 'node:fs/promises';
 import { basename, join, sep } from 'node:path';
-import { batches, isObject, list, newStats, obj, peek, projectOf, records, skip, str, toDate, turnItem, walk, type Importer, type ImportStats, type Item, type Json, type Turn } from './common.js';
+import { Effect, Stream } from 'effect';
+import { batches, isDir, isObject, list, newStats, obj, peek, projectOf, type Reader, records, skip, str, through, toDate, turnItem, walk, type Importer, type ImportStats, type Item, type Json, type Turn } from './common.js';
 import { claudeTurn, reportsBack, withPrompt } from '../turns.js';
 
 /** Blocks the program adds around or beside typed words. The ide_ ones come from the editor extensions. */
@@ -47,7 +47,7 @@ function classify(r: Json): { kind: Kind; text: string; why?: string } {
   return text ? { kind: 'prompt', text } : { kind: 'other', text, why: 'prompt without text' };
 }
 
-async function* readSession(file: string, stats: ImportStats): AsyncGenerator<Item> {
+function session(file: string, stats: ImportStats): Reader<Json, Item> {
   const fileSession = basename(file, '.jsonl');
   const seen = new Set<string>();
   let turn: (Turn & { message?: string; command?: boolean; interrupted?: boolean }) | undefined;
@@ -60,71 +60,74 @@ async function* readSession(file: string, stats: ImportStats): AsyncGenerator<It
     return turnItem(done);
   };
 
-  for await (const r of records(file, stats)) {
-    // Older versions kept subagents in the same file.
-    if (r.isSidechain === true) continue;
+  return {
+    *next(r) {
+      // Older versions kept subagents in the same file.
+      if (r.isSidechain === true) return;
 
-    if (r.type === 'user') {
-      const { kind, text, why } = classify(r);
-      if (kind === 'interrupted' && turn) turn.interrupted = true;
-      if (kind === 'aside' || kind === 'interrupted') { if (why) skip(stats, why); continue; }
-      if (kind === 'report') skip(stats, why!);
-      const id = str(r.uuid);
-      if (id && seen.has(id)) { skip(stats, 'repeated record'); continue; }
-      // The hooks hear of the end of a turn only when it was answered.
-      const open = kind !== 'other' && turn && !turn.command && (!turn.assistant || turn.interrupted) ? turn : undefined;
-      const last = open ? undefined : finish();
+      if (r.type === 'user') {
+        const { kind, text, why } = classify(r);
+        if (kind === 'interrupted' && turn) turn.interrupted = true;
+        if (kind === 'aside' || kind === 'interrupted') { if (why) skip(stats, why); return; }
+        if (kind === 'report') skip(stats, why!);
+        const id = str(r.uuid);
+        if (id && seen.has(id)) { skip(stats, 'repeated record'); return; }
+        // The hooks hear of the end of a turn only when it was answered.
+        const open = kind !== 'other' && turn && !turn.command && (!turn.assistant || turn.interrupted) ? turn : undefined;
+        const last = open ? undefined : finish();
+        if (last) yield last;
+        if (kind === 'other') { skip(stats, why!); return; }
+        // A fork repeats its parent's turns under a new session id. Naming them as the parent did makes them the same turns.
+        const fork = obj(r.forkedFrom);
+        const prompt = claudeTurn(r);
+        const name = prompt && !seen.has(prompt) ? prompt : str(fork.messageUuid) || id || `line-${seen.size}`;
+        seen.add(name).add(id);
+        turn = {
+          session: str(fork.sessionId) || str(r.sessionId) || fileSession, turn: name, user: withPrompt(open?.user ?? '', text), assistant: '',
+          at: open?.at ?? toDate(r.timestamp), project: projectOf(r.cwd), command: why === 'slash command',
+        };
+      } else if (r.type === 'assistant' && turn) {
+        // API errors are written as assistant messages by a model called <synthetic>.
+        if (r.isApiErrorMessage === true || obj(r.message).model === '<synthetic>') return;
+        const text = textOf(obj(r.message).content).trim();
+        if (!text) return;
+        // One message is written as several lines, one per block. The last message with text is the answer.
+        const message = str(obj(r.message).id);
+        turn.assistant = message && message === turn.message ? `${turn.assistant}\n\n${text}` : text;
+        turn.message = message;
+      } else if (r.type === 'attachment' && turn) {
+        // Typed while the agent was working, and handed to it mid-turn.
+        const a = obj(r.attachment);
+        const text = a.type === 'queued_command' ? textOf(a.prompt).replace(ADDED, '').trim() : '';
+        const origin = str(obj(a.origin).kind);
+        if (text && (!origin || origin === 'human') && (!a.commandMode || a.commandMode === 'prompt') && !ASIDE.test(text) && !NOT_TYPED.test(text)) turn.user += `\n\n${text}`;
+      }
+    },
+    *end() {
+      const last = finish();
       if (last) yield last;
-      if (kind === 'other') { skip(stats, why!); continue; }
-      // A fork repeats its parent's turns under a new session id. Naming them as the parent did makes them the same turns.
-      const fork = obj(r.forkedFrom);
-      const prompt = claudeTurn(r);
-      const name = prompt && !seen.has(prompt) ? prompt : str(fork.messageUuid) || id || `line-${seen.size}`;
-      seen.add(name).add(id);
-      turn = {
-        session: str(fork.sessionId) || str(r.sessionId) || fileSession, turn: name, user: withPrompt(open?.user ?? '', text), assistant: '',
-        at: open?.at ?? toDate(r.timestamp), project: projectOf(r.cwd), command: why === 'slash command',
-      };
-    } else if (r.type === 'assistant' && turn) {
-      // API errors are written as assistant messages by a model called <synthetic>.
-      if (r.isApiErrorMessage === true || obj(r.message).model === '<synthetic>') continue;
-      const text = textOf(obj(r.message).content).trim();
-      if (!text) continue;
-      // One message is written as several lines, one per block. The last message with text is the answer.
-      const message = str(obj(r.message).id);
-      turn.assistant = message && message === turn.message ? `${turn.assistant}\n\n${text}` : text;
-      turn.message = message;
-    } else if (r.type === 'attachment' && turn) {
-      // Typed while the agent was working, and handed to it mid-turn.
-      const a = obj(r.attachment);
-      const text = a.type === 'queued_command' ? textOf(a.prompt).replace(ADDED, '').trim() : '';
-      const origin = str(obj(a.origin).kind);
-      if (text && (!origin || origin === 'human') && (!a.commandMode || a.commandMode === 'prompt') && !ASIDE.test(text) && !NOT_TYPED.test(text)) turn.user += `\n\n${text}`;
-    }
-  }
-  const last = finish();
-  if (last) yield last;
+    },
+  };
 }
 
 const isTranscript = (name: string): boolean => name.endsWith('.jsonl');
 
 /** Accept ~/.claude as well as ~/.claude/projects. */
-async function projectsFolder(path: string): Promise<string> {
+const projectsFolder = (path: string) => {
   const inside = join(path, 'projects');
-  return (await stat(inside).catch(() => undefined))?.isDirectory() ? inside : path;
-}
+  return Effect.map(Effect.catchTag(isDir(inside), 'NotReadable', () => Effect.succeed(false)), (there) => (there ? inside : path));
+};
 
-async function* readAll(path: string, stats: ImportStats): AsyncGenerator<Item> {
-  for await (const file of walk(await projectsFolder(path), stats)) {
-    if (!isTranscript(file)) continue;
-    if (file.includes(`${sep}subagents${sep}`) || basename(file).startsWith('agent-')) { skip(stats, 'subagent transcript'); continue; }
+const readAll = (path: string, stats: ImportStats) => Stream.unwrap(Effect.map(projectsFolder(path), (folder) => walk(folder, stats))).pipe(
+  Stream.filter(isTranscript),
+  Stream.flatMap((file) => {
+    if (file.includes(`${sep}subagents${sep}`) || basename(file).startsWith('agent-')) { skip(stats, 'subagent transcript'); return Stream.empty; }
     stats.files++;
-    yield* readSession(file, stats);
-  }
-}
+    return records(file, stats).pipe(through(() => session(file, stats)));
+  }));
 
 export const claudeCode: Importer = {
   describe: 'Claude Code transcripts (~/.claude/projects)',
-  detect: async (path) => peek(await projectsFolder(path), isTranscript, (r) => typeof r.sessionId === 'string' && typeof r.type === 'string' && (isObject(r.message) || 'parentUuid' in r)),
-  read: (path, { stats = newStats() } = {}) => batches(readAll(path, stats), stats),
+  detect: (path) => Effect.flatMap(projectsFolder(path), (folder) => peek(folder, isTranscript, (r) => typeof r.sessionId === 'string' && typeof r.type === 'string' && (isObject(r.message) || 'parentUuid' in r))),
+  read: (path, { stats = newStats() } = {}) => readAll(path, stats).pipe(batches(stats)),
 };

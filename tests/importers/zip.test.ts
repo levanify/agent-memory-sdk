@@ -1,14 +1,13 @@
 import { describe, expect, it } from 'vitest';
+import { Effect, Stream } from 'effect';
 import { readZip } from '../../src/importers/zip.js';
 import { folder, zip, type ZipOptions } from './helpers.js';
 
 const text = 'hello zip '.repeat(1000);
 async function read(options: ZipOptions = {}, max?: number, damage?: (b: Buffer) => Buffer): Promise<string> {
   const bytes = zip({ 'dir/': '', '../../etc/a.txt': text }, options);
-  const [entry] = await readZip(`${folder({ 'x.zip': damage ? damage(bytes) : bytes })}/x.zip`, max);
-  const parts: Buffer[] = [];
-  for await (const chunk of await entry!.open()) parts.push(chunk as Buffer);
-  return Buffer.concat(parts).toString();
+  const [entry] = await Effect.runPromise(readZip(`${folder({ 'x.zip': damage ? damage(bytes) : bytes })}/x.zip`, max));
+  return Buffer.concat(await Effect.runPromise(Stream.runCollect(entry!.content))).toString();
 }
 
 describe('zip', () => {

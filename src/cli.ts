@@ -98,14 +98,14 @@ async function main(): Promise<void> {
       console.log(`Server     ${config.url} ${up ? '(running)' : '(not reachable)'}`);
       console.log(`Connected  ${Object.keys(config.connections ?? {}).join(', ') || 'no agents yet'}`);
       const { backlog } = await import('./adapters/spool.js');
-      const { importers } = await import('./importers/index.js');
+      const { IMPORTERS } = await import('./importers/names.js');
       const { memoryHome } = await import('./adapters/home.js');
       const count = (n: number) => `${n} ${n === 1 ? 'turn' : 'turns'}`;
       for (const b of backlog(HOST_IDS, env)) {
         if (b.turns) console.log(`Waiting    ${b.platform}: ${count(b.turns)} not sent yet${up && b.turns > 5 ? `; if this does not shrink, run "agent-memory connect ${b.platform}" again` : ''}`);
         if (b.held) console.log(`           ${b.platform}: ${count(b.held)} kept back, because ${b.held === 1 ? 'it was' : 'they were'} meant for another memory. Connect that one again to send ${b.held === 1 ? 'it' : 'them'}.`);
         // Connecting again cannot help these: nothing says where they belong.
-        if (b.old) console.log(`           ${b.platform}: ${count(b.old)} from before version 0.9 cannot be sent. ${Object.hasOwn(importers, b.platform) ? `Run "agent-memory import ${b.platform}" to get those conversations, then delete the files` : 'The files are'} ${b.platform}.<id>.json in ${join(memoryHome(env), 'spool')}.`);
+        if (b.old) console.log(`           ${b.platform}: ${count(b.old)} from before version 0.9 cannot be sent. ${IMPORTERS.some((name) => name === b.platform) ? `Run "agent-memory import ${b.platform}" to get those conversations, then delete the files` : 'The files are'} ${b.platform}.<id>.json in ${join(memoryHome(env), 'spool')}.`);
       }
       if (!up) { process.exitCode = 1; return; }
       if (!local.ownerKeyInUse(env)) return void console.log(`Stored     sign in at ${config.url} to see it`);
@@ -201,18 +201,18 @@ async function main(): Promise<void> {
     }
 
     case 'import': {
-      const { importers, detectImporter, newStats } = await import('./importers/index.js');
+      const [{ importers, detectImporter, IMPORTERS, newStats }, { Effect, Stream }] = await Promise.all([import('./importers/index.js'), import('effect')]);
       const given = need(args[0], 'What should be imported? A file, a folder, or: claude-code, codex.');
       const folders: Record<string, string> = { 'claude-code': join(env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude'), 'projects'), codex: join(env.CODEX_HOME || join(homedir(), '.codex'), 'sessions') };
       const path = folders[given] ?? given;
-      const kind = flags.from ?? (folders[given] ? given : await detectImporter(path));
-      const importer = kind ? importers[kind] : undefined;
-      if (!kind || !importer) throw new Error(`Cannot tell what this is. Say it with --from: ${Object.keys(importers).join(', ')}.`);
+      const kind = flags.from ?? (folders[given] ? given : await Effect.runPromise(detectImporter(path)));
+      const name = IMPORTERS.find((each) => each === kind);
+      if (!name) throw new Error(`Cannot tell what this is. Say it with --from: ${IMPORTERS.join(', ')}.`);
       const c = flags['dry-run'] ? null : await client(60_000);
       const stats = newStats();
       const total = { stored: 0, duplicates: 0, erased: 0, facts: 0 };
-      for await (const batch of importer.read(path, { stats })) {
-        const r = await c?.import({ platform: kind, space: flags.space, events: batch.events, facts: batch.facts, records: batch.records });
+      for await (const batch of Stream.toAsyncIterable(importers[name].read(path, { stats }))) {
+        const r = await c?.import({ platform: name, space: flags.space, events: batch.events, facts: batch.facts, records: batch.records });
         if (r) for (const k of ['stored', 'duplicates', 'erased', 'facts'] as const) total[k] += r[k];
         if (process.stderr.isTTY) process.stderr.write(`\r${stats.events} turns, ${stats.facts} facts read`);
       }

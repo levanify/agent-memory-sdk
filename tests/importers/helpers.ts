@@ -3,6 +3,8 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { crc32, deflateRawSync } from 'node:zlib';
 import { afterAll } from 'vitest';
+import { Stream } from 'effect';
+import type { ImporterName } from '../../src/importers/names.js';
 import { importers, newStats, type ImportBatch, type ImportOptions } from '../../src/importers/index.js';
 
 const made: string[] = [];
@@ -21,10 +23,10 @@ export function folder(files: Record<string, string | Buffer>): string {
 
 export const jsonl = (...records: unknown[]): string => records.map((r) => (typeof r === 'string' ? r : JSON.stringify(r))).join('\n') + '\n';
 
-export async function run(name: string, path: string, opts: ImportOptions = {}) {
+export async function run(name: ImporterName, path: string, opts: ImportOptions = {}) {
   const stats = newStats();
   const batches: ImportBatch[] = [];
-  for await (const batch of importers[name]!.read(path, { ...opts, stats })) batches.push(batch);
+  for await (const batch of Stream.toAsyncIterable(importers[name].read(path, { ...opts, stats }))) batches.push(batch);
   return { stats, batches, events: batches.flatMap((b) => b.events ?? []), facts: batches.flatMap((b) => b.facts ?? []) };
 }
 
