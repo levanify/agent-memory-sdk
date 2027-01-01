@@ -3,40 +3,56 @@
 The newest version first. A release takes its notes from here. Earlier notes are in the
 [releases](https://github.com/levanify/agent-memory-sdk/releases).
 
-## Unreleased
+## 0.11.0
 
-Memory is built with Effect now. The tools, the addresses, the commands, the hooks and the database are the same, and there is
-nothing to do for an upgrade. To go back, install 0.10.0 and start it with the same database.
+Released on 1 January 2027. Memory is built anew with Effect. The tools, the addresses, the commands, the hooks and the database
+are the same.
 
-- **An installation is larger: about 150 MB, no longer 60 MB.** The download stays at 7 MB. Hooks and commands do not load the
-  new part and start as fast as before. The server and `agent-memory import` start about half a second later, and an answer of
-  the server takes 1 to 3 ms more of the processor.
+**To upgrade:** update Agent Access to 0.5.1 first, because it repairs a security fault, then this. Make a backup, as before every
+upgrade. The database does not change. To go back, install 0.10.0 and start it with the same database. It has the older client of
+Agent Access, without the repair.
+
+**What breaks, for programs that run memory inside themselves.** If you only use the server, the command or the hooks, nothing here
+is about you.
+
+- What goes wrong is no longer a `MemoryError`. `code` and `message` are the same, so look at `code`. Input that is wrong has the
+  code `invalid`, and is no longer a `ZodError` with `issues`: its `message` names the fields. A database that is away has the
+  code `unavailable`, and no longer that of the network.
+- `createApp` gives `fetch`, `request` and `routes`, and is no longer a Hono app. `database` takes an address or a layer with the
+  database, no longer an open one.
+- The pages are in `dist/web`, no longer in `web`. Give that as `webDir`.
+- `service.db` gives numbers for `numeric` columns, and with a Postgres server for `bigint` too, no longer text. Its values have a
+  type: `unknown[]` does not compile.
+- `Service.open` refuses at once when `people` is missing.
+- `exportLines()` is for `for await`. It no longer has a `next()` of its own.
+- `close()` finishes what has begun, but no longer waits without limit. A call that takes longer than 8 seconds is stopped. When
+  something hangs, for instance behind a locked database, `close()` returns after about 10 seconds. That also holds for a round of
+  the background work. Do not count on work that was left then being saved.
+- What is asked after `close()` is refused at once. Over HTTP, from `createApp`, that is status 503 with the code `closed`, and
+  nothing in the log. It was 500, with a line in the log for each.
+
+**What is better**
+
+- The client of Agent Access is 0.5.1. When somebody proves that an address is theirs, a session here that another person had
+  opened for it ends at once.
+- **Fixed: a fact could disappear when a muted connection was heard again.** That connection had replaced the fact, you saw the
+  old and the new one side by side while it was muted, and you forgot the new one. Then the old one went too. It was not erased:
+  it is still in the database, as replaced. It stays visible now.
 - **Fixed: a hook lost the turn** when the file with the state of its session was damaged. It starts with an empty state now.
 - Fixed in the dashboard: a change that was saved after you left its page put the address of the old page back; opening another
   record while you edited one showed it empty; the page did not show that something was erased if the dialog was closed early; a
   page that could not be loaded again said nothing.
 - A connection to Postgres that takes longer than 10 seconds is given up.
 - An agent that calls a tool that does not exist reads "There is no such tool."
+- `agent-memory-sdk/effect` is new, for programs with Effect. `connections.forPerson` gives what `Memories.memory` asks for.
+  `agent-memory-sdk/server` still gives promises.
 
-For programs that run memory inside themselves:
+**Known limits**
 
-- `agent-memory-sdk/effect` is new, for programs with Effect. `connections.forPerson` gives what `Memories.memory` asks for. `agent-memory-sdk/server` still gives promises.
-- `close()` finishes what has begun, but no longer waits without limit. A call that takes longer than 8 seconds is stopped. When
-  something hangs, for instance behind a locked database, `close()` returns after about 10 seconds. That also holds for a round of
-  the background work. Do not count on work that was left then being saved. A warning in the log says that something was left. Its
-  number, "Work left behind", can be too low, even 0.
-- What is asked after `close()` is refused at once. Over HTTP, from `createApp`, that is status 503 with the code `closed`, and
-  nothing in the log. It was 500, with a line in the log for each.
-- What goes wrong is no longer a `MemoryError`. `code` and `message` are the same, so look at `code`. Input that is wrong has the
-  code `invalid`, and is no longer a `ZodError` with `issues`: its `message` names the fields. A database that is away has the
-  code `unavailable`, and no longer that of the network.
-- `service.db` gives numbers for `numeric` columns, and with a Postgres server for `bigint` too, no longer text. Its values have a
-  type: `unknown[]` does not compile.
-- `Service.open` refuses at once when `people` is missing.
-- `exportLines()` is for `for await`. It no longer has a `next()` of its own.
-- `createApp` gives `fetch`, `request` and `routes`, and is no longer a Hono app. `database` takes an address or a layer with the
-  database, no longer an open one.
-- The pages are in `dist/web`, no longer in `web`. Give that as `webDir`.
+- An installation is larger: about 150 MB, no longer 60 MB. The download stays at 7 MB.
+- The server and `agent-memory import` start about half a second later, and an answer of the server takes 1 to 3 ms more of the
+  processor. Hooks and the other commands do not load the new part and start as fast as before.
+- When `close()` leaves something behind, a warning in the log says so. Its number, "Work left behind", can be too low, even 0.
 
 ## 0.10.0
 

@@ -144,5 +144,5 @@ These need judgment:
   check.
 - A bug fix starts with a test that fails without it. Commits read `type(scope): subject`.
 - Releases are plain numbers. Raise the version in `package.json`, `src/version.ts` and both `plugins/agent-memory/.*-plugin/plugin.json`,
-  write what changed for users in `CHANGELOG.md`, merge, and push the tag `v0.10.0`.
+  write what changed for users in `CHANGELOG.md`, merge, and push the tag `v0.11.0`.
 - `scripts/standard.mjs` and `.github/workflows/guard.yml` are copies from agent-kit. Change them there.
