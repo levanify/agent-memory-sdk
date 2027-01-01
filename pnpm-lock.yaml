@@ -9,8 +9,8 @@ importers:
   .:
     dependencies:
       '@agent-access/client':
-        specifier: file:vendor/agent-access-client-0.5.0.tgz
-        version: file:vendor/agent-access-client-0.5.0.tgz(effect@4.2.3)
+        specifier: file:vendor/agent-access-client-0.5.1.tgz
+        version: file:vendor/agent-access-client-0.5.1.tgz(effect@4.2.3)
       '@agent-kit/database':
         specifier: file:vendor/agent-kit-database-0.2.0.tgz
         version: file:vendor/agent-kit-database-0.2.0.tgz(effect@4.2.3)
@@ -78,9 +78,9 @@ importers:
 
 packages:
 
-  '@agent-access/client@file:vendor/agent-access-client-0.5.0.tgz':
-    resolution: {integrity: sha512-5momq74+KGoC1TYj99fNI1xaSx9hTTo4BfftAEwoclz1QexTp+WCHEsu0i0j4YdtbMTIxza9qBCAzqKJny2goQ==, tarball: file:vendor/agent-access-client-0.5.0.tgz}
-    version: 0.5.0
+  '@agent-access/client@file:vendor/agent-access-client-0.5.1.tgz':
+    resolution: {integrity: sha512-GYnfqRytSTC576hV0v3GTaX+KG7tNdZGRUSWl3MVpIh7AKfv0dyJFl4Sq+q5T/m2VSkOCC86ZCDPrOC4Y9nO7Q==, tarball: file:vendor/agent-access-client-0.5.1.tgz}
+    version: 0.5.1
     peerDependencies:
       effect: 4.2.3
 
@@ -1242,7 +1242,7 @@ packages:
 
 snapshots:
 
-  '@agent-access/client@file:vendor/agent-access-client-0.5.0.tgz(effect@4.2.3)':
+  '@agent-access/client@file:vendor/agent-access-client-0.5.1.tgz(effect@4.2.3)':
     dependencies:
       effect: 4.2.3
 
