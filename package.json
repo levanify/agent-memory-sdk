@@ -1,6 +1,6 @@
 {
   "name": "agent-memory-sdk",
-  "version": "0.11.0",
+  "version": "0.11.1",
   "private": true,
   "description": "One memory you own, shared by every AI agent you use. Self-hosted or managed, from the same code.",
   "license": "Apache-2.0",
@@ -38,7 +38,7 @@
   "dependencies": {
     "@agent-access/client": "file:vendor/agent-access-client-0.5.1.tgz",
     "@agent-kit/database": "file:vendor/agent-kit-database-0.2.0.tgz",
-    "@agent-kit/product": "file:vendor/agent-kit-product-0.2.0.tgz",
+    "@agent-kit/product": "file:vendor/agent-kit-product-0.2.1.tgz",
     "@effect/platform-node": "4.2.3",
     "@electric-sql/pglite": "^0.6.4",
     "@electric-sql/pglite-pgvector": "^0.2.0",

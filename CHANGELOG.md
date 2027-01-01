@@ -3,6 +3,13 @@
 The newest version first. A release takes its notes from here. Earlier notes are in the
 [releases](https://github.com/levanify/agent-memory-sdk/releases).
 
+## 0.11.1
+
+Released on 1 January 2027. Fixed: when a program that serves Memory itself closes it while a change is under way,
+whoever sent the change now hears that it may have been saved. Before, they heard "Try again soon". An agent gets a
+proper answer to its call, and the log has a line for each request that was cut off. Nothing has to be set, and
+nothing that is stored changes.
+
 ## 0.11.0
 
 Released on 1 January 2027. Memory is built anew with Effect. The tools, the addresses, the commands, the hooks and the database
