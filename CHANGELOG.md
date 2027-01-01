@@ -21,8 +21,12 @@ nothing to do for an upgrade. To go back, install 0.10.0 and start it with the s
 For programs that run memory inside themselves:
 
 - `agent-memory-sdk/effect` is new, for programs with Effect. `connections.forPerson` gives what `Memories.memory` asks for. `agent-memory-sdk/server` still gives promises.
-- `close()` finishes what has begun, and stops a call that takes longer than 8 seconds. A round of the background work is waited
-  for, as before. What is asked after `close()` is refused at once.
+- `close()` finishes what has begun, but no longer waits without limit. A call that takes longer than 8 seconds is stopped. When
+  something hangs, for instance behind a locked database, `close()` returns after about 10 seconds. That also holds for a round of
+  the background work. Do not count on work that was left then being saved. A warning in the log says that something was left. Its
+  number, "Work left behind", can be too low, even 0.
+- What is asked after `close()` is refused at once. Over HTTP, from `createApp`, that is status 503 with the code `closed`, and
+  nothing in the log. It was 500, with a line in the log for each.
 - What goes wrong is no longer a `MemoryError`. `code` and `message` are the same, so look at `code`. Input that is wrong has the
   code `invalid`, and is no longer a `ZodError` with `issues`: its `message` names the fields. A database that is away has the
   code `unavailable`, and no longer that of the network.

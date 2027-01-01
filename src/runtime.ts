@@ -124,7 +124,7 @@ export class Service {
   embedPending(): Promise<number> { return this.bridge.run(this.memories.embedPending); }
   stats(userId: string) { return this.bridge.run(this.memories.stats(userId)); }
 
-  /** Waits for the round of background work that has begun. */
+  /** Waits for the round of background work that has begun, but about ten seconds at most. */
   close(): Promise<void> {
     return Effect.runPromise(this.working ? Fiber.interrupt(this.working) : Effect.void).then(() => this.bridge.close());
   }
