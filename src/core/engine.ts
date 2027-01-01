@@ -168,6 +168,8 @@ export function memoryOf(db: Database['Service'], models: Models, who: Principal
         [who.userId, id, view.spaces, view.muted, isOwner, who.writeSpace]);
       if (!count) return yield* new NotFound({ message: 'No such fact here.' });
       yield* query('update facts set disputes = null where user_id = $1 and disputes = $2', [who.userId, id]);
+      // As in `closeFacts`: what was there beside it stays, also when whoever had replaced it is heard again.
+      yield* query(`update facts set replaced_by = null, closed_by = null where user_id = $1 and replaced_by = $2 and status = 'active'`, [who.userId, id]);
       yield* audit('archive', [id]);
       return yield* factById(id);
     }));

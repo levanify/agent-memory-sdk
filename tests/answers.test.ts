@@ -39,7 +39,7 @@ async function answered(who: Record<string, string>) {
   const out: Record<string, unknown> = {};
   for (const [method, path, body] of ASKS) {
     const r = await app.send(path, { method, headers: { origin, ...who, ...(body !== undefined && { 'content-type': 'application/json' }) }, ...(body !== undefined && { body: JSON.stringify(body) }) });
-    const headers = Object.fromEntries(HEADERS.flatMap((h) => { const v = r.headers.get(h); return v === null ? [] : [[h, v]]; }));
+    const headers = Object.fromEntries(HEADERS.flatMap((h) => { const v = r.headers.get(h); return v === null ? [] : [[h, plain(v)]]; }));
     out[`${method} ${path}${body === undefined ? '' : ` ${JSON.stringify(body).slice(0, 120)}`}`] = [r.status, headers, inOrder(plain(await r.text())).slice(0, 1500)];
   }
   return out;

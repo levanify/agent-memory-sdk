@@ -51,6 +51,7 @@ or option without a present need.
 | `src/adapters/` | client | the programs that memory connects to: their settings files and hooks |
 | `src/adapters/hook.ts` | start | the program that a host starts at every prompt |
 | `src/importers/` | client | histories of other programs |
+| `src/importers/run.ts` | start | the importers with promises, for the command line |
 | `src/cli/` | client | the server on this computer: its files, start and stop |
 | `src/cli/local.ts` | start | starts and stops the server on this computer |
 | `src/cli.ts` | start | the command line |
@@ -60,6 +61,15 @@ or option without a present need.
 | `models/` | script | makes the table of words that came with the package |
 | `scripts/` | script | the shared standard and the benchmark |
 | `tests/` | tests | the tests |
+
+| Stays without Effect | Why |
+| --- | --- |
+| `src/client/` | runs in the hook of every prompt, where loading Effect takes too long |
+| `src/adapters/` | runs in the hook of every prompt, where loading Effect takes too long |
+| `src/adapters/hook.ts` | runs in the hook of every prompt, where loading Effect takes too long |
+| `src/cli.ts` | runs at every start of the command line, where loading Effect takes too long |
+| `src/cli/` | runs at every start of the command line, where loading Effect takes too long |
+| `src/cli/local.ts` | runs at every start of the command line, where loading Effect takes too long |
 
 | Kind | What it is | May import |
 | --- | --- | --- |
@@ -121,8 +131,7 @@ or option without a present need.
 
 These need judgment:
 
-- `src/cli.ts`, `src/cli/`, `src/adapters/` and `src/client/` stay plain Node code without Effect: they start at every prompt of an
-  agent, and loading Effect would cost too much there. Look at what a file or an answer holds as `unknown`, never with a cast.
+- In the code that stays without Effect, look at what a file or an answer holds as `unknown`, never with a cast.
 - Trust comes from the channel, never from what a text says.
 - Work in the background acts for somebody only after asking again who they are. `distil()` in `src/core/distill.ts` shows how.
 - The row in `distilling` is the stored job of a person: lease, tries and last error. Do not add the job queue of the database package:
@@ -135,5 +144,5 @@ These need judgment:
   check.
 - A bug fix starts with a test that fails without it. Commits read `type(scope): subject`.
 - Releases are plain numbers. Raise the version in `package.json`, `src/version.ts` and both `plugins/agent-memory/.*-plugin/plugin.json`,
-  write what changed for users in `CHANGELOG.md`, merge, and push the tag `v0.10.0`.
+  write what changed for users in `CHANGELOG.md`, merge, and push the tag `v0.11.0`.
 - `scripts/standard.mjs` and `.github/workflows/guard.yml` are copies from agent-kit. Change them there.

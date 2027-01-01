@@ -7,7 +7,7 @@
     "x-content-type-options": "nosniff",
     "referrer-policy": "no-referrer"
    },
-   "{\"ok\":true,\"version\":\"0.10.0\"}"
+   "{\"ok\":true,\"version\":\"0.11.0\"}"
   ],
   "GET /v1/me": [
    401,
@@ -737,7 +737,7 @@
     "x-content-type-options": "nosniff",
     "referrer-policy": "no-referrer"
    },
-   "{\"ok\":true,\"version\":\"0.10.0\"}"
+   "{\"ok\":true,\"version\":\"0.11.0\"}"
   ],
   "GET /v1/me": [
    200,
@@ -1395,7 +1395,7 @@
     "cache-control": "no-store",
     "x-content-type-options": "nosniff",
     "referrer-policy": "no-referrer",
-    "content-disposition": "attachment; filename=\"memory-2026-12-31.jsonl\""
+    "content-disposition": "attachment; filename=\"memory-DAY.jsonl\""
    },
    "\n{\"type\":\"agent-memory\",\"version\":1,\"exportedAt\":\"TIME\"}\n{\"type\":\"event\",\"id\":\"e_ID\",\"space\":\"personal\",\"project\":null,\"platform\":\"agent-memory\",\"client\":\"UUID\",\"session\":\"s\",\"at\":\"TIME\",\"trust\":\"user\",\"user\":\"x\\n\\nCounted once\",\"assistant\":\"\",\"turn\":\"1\",\"distilled\":false,\"sealed\":false}\n{\"type\":\"fact\",\"id\":\"f_ID\",\"text\":\"Likes tea\",\"kind\":\"preference\",\"status\":\"active\",\"space\":\"personal\",\"project\":null,\"trust\":\"confirmed\",\"platform\":\"agent-memory\",\"client\":\"UUID\",\"since\":\"TIME\",\"until\":null,\"replacedBy\":null,\"disputes\":null,\"createdAt\":\"TIME\",\"sources\":[],\"turns\":[],\"model\":null,\"reviewed\":false,\"saidAt\":null}\n{\"type\":\"fact\",\"id\":\"f_ID\",\"text\":\"x\",\"kind\":\"note\",\"status\":\"active\",\"space\":\"personal\",\"project\":null,\"trust\":\"confirmed\",\"platform\":\"agent-memory\",\"client\":\"UUID\",\"since\":\"TIME\",\"until\":null,\"replacedBy\":null,\"disputes\":null,\"createdAt\":\"TIME\",\"sources\":[],\"turns\":[],\"model\":null,\"reviewed\":false,\"saidAt\":\"TIME\"}"
   ],
@@ -1406,7 +1406,7 @@
     "cache-control": "no-store",
     "x-content-type-options": "nosniff",
     "referrer-policy": "no-referrer",
-    "content-disposition": "attachment; filename=\"memory-2026-12-31.jsonl\""
+    "content-disposition": "attachment; filename=\"memory-DAY.jsonl\""
    },
    "\n{\"type\":\"agent-memory\",\"version\":1,\"exportedAt\":\"TIME\"}\n{\"type\":\"event\",\"id\":\"e_ID\",\"space\":\"personal\",\"project\":null,\"platform\":\"agent-memory\",\"client\":\"UUID\",\"session\":\"s\",\"at\":\"TIME\",\"trust\":\"user\",\"user\":\"x\\n\\nCounted once\",\"assistant\":\"\",\"turn\":\"1\",\"distilled\":false,\"sealed\":false}\n{\"type\":\"fact\",\"id\":\"f_ID\",\"text\":\"Likes tea\",\"kind\":\"preference\",\"status\":\"active\",\"space\":\"personal\",\"project\":null,\"trust\":\"confirmed\",\"platform\":\"agent-memory\",\"client\":\"UUID\",\"since\":\"TIME\",\"until\":null,\"replacedBy\":null,\"disputes\":null,\"createdAt\":\"TIME\",\"sources\":[],\"turns\":[],\"model\":null,\"reviewed\":false,\"saidAt\":null}\n{\"type\":\"fact\",\"id\":\"f_ID\",\"text\":\"x\",\"kind\":\"note\",\"status\":\"active\",\"space\":\"personal\",\"project\":null,\"trust\":\"confirmed\",\"platform\":\"agent-memory\",\"client\":\"UUID\",\"since\":\"TIME\",\"until\":null,\"replacedBy\":null,\"disputes\":null,\"createdAt\":\"TIME\",\"sources\":[],\"turns\":[],\"model\":null,\"reviewed\":false,\"saidAt\":\"TIME\"}"
   ],
@@ -1417,7 +1417,7 @@
     "cache-control": "no-store",
     "x-content-type-options": "nosniff",
     "referrer-policy": "no-referrer",
-    "content-disposition": "attachment; filename=\"memory-2026-12-31.md\""
+    "content-disposition": "attachment; filename=\"memory-DAY.md\""
    },
    "# My memory\n\nExported DAY.\n\n## How I like agents to work\n\n- Likes tea (DAY, agent-memory)\n\n## Notes\n\n- x (DAY, agent-memory)\n"
   ],
@@ -1470,7 +1470,7 @@
     "x-content-type-options": "nosniff",
     "referrer-policy": "no-referrer"
    },
-   "{\"ok\":true,\"version\":\"0.10.0\"}"
+   "{\"ok\":true,\"version\":\"0.11.0\"}"
   ],
   "GET /v1/me": [
    200,
@@ -2200,7 +2200,7 @@
     "x-content-type-options": "nosniff",
     "referrer-policy": "no-referrer"
    },
-   "{\"ok\":true,\"version\":\"0.10.0\"}"
+   "{\"ok\":true,\"version\":\"0.11.0\"}"
   ],
   "GET /v1/me": [
    200,

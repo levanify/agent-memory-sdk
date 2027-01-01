@@ -351,3 +351,16 @@ it('with Agent Access, sends agents there to sign in and tells it everything bef
     expect(told).toMatchObject([{ action: 'recall', outcome: 'ok' }]);
   } finally { server.kill('SIGKILL'); access.close(); }
 });
+
+test('a program with memory inside ends by itself, also when it never closes it', async () => {
+  const program = `
+    const { Service } = await import(${JSON.stringify(join(root, 'dist/server/index.js'))});
+    const people = { credits: null, identity: async () => null, roleOf: async () => null };
+    const service = await Service.open({ database: 'memory:', people });
+    service.startWorker(() => {});
+    const { id } = await service.memory(await service.connections.forPerson({ person: 'ada', organization: null })).remember({ text: 'Lives in a lighthouse' });
+    console.log(id);`;
+  // Without an end of its own it would be stopped here, and that is an error.
+  const said = await new Promise<string>((resolve, reject) => { execFile(process.execPath, ['--input-type=module', '-e', program], { timeout: 80_000 }, (e, stdout) => (e ? reject(e) : resolve(stdout))); });
+  expect(said).toMatch(/^f_/);
+}, 90_000);

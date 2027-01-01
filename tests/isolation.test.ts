@@ -74,6 +74,23 @@ describe('spaces, muting and people', () => {
     expect((await (await good.again()).recall({ query: 'ocelot' })).items).toHaveLength(2);
   });
 
+  it('keeps a fact that stood beside a forgotten one once the connection that had replaced it is heard again', async () => {
+    const p = await t.person();
+    const [heard, other] = [await p.connect('codex'), await p.connect('cursor')];
+    const seen = async () => (await p.owner.facts({ status: 'active' })).facts.map((f) => f.text);
+    const mute = (muted: boolean) => t.service.connections.update(p.userId, other.client.id, { muted });
+    const old = await heard.memory.remember({ text: 'Lives in Oslo' });
+    await other.memory.remember({ text: 'Lives in Rome', replaces: [old.id] });
+    await mute(true);
+    const rome = await (await heard.again()).remember({ text: 'Lives in Rome' });
+    expect((await seen()).sort()).toEqual(['Lives in Oslo', 'Lives in Rome']);
+    await p.owner.archive(rome.id);
+    await mute(false);
+    expect(await seen()).toEqual(['Lives in Oslo']);
+    await mute(true);
+    expect(await seen()).toEqual(['Lives in Oslo']);
+  });
+
   it('never shows one person another person\'s memory, even to a query without a filter', async () => {
     const [a, b] = [await t.person('A'), await t.person('B')];
     await a.owner.remember({ text: 'The capybara plan' });

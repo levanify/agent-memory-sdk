@@ -146,6 +146,11 @@
       "holds": "histories of other programs"
     },
     {
+      "path": "src/importers/run.ts",
+      "kind": "start",
+      "holds": "the importers with promises, for the command line"
+    },
+    {
       "path": "src/cli/",
       "kind": "client",
       "holds": "the server on this computer: its files, start and stop"
@@ -191,10 +196,12 @@
       "holds": "the tests"
     }
   ],
-  "old": [
-    "src/client/",
-    "src/adapters/",
-    "src/cli.ts",
-    "src/cli/"
-  ]
+  "plain": {
+    "src/client/": "runs in the hook of every prompt, where loading Effect takes too long",
+    "src/adapters/": "runs in the hook of every prompt, where loading Effect takes too long",
+    "src/adapters/hook.ts": "runs in the hook of every prompt, where loading Effect takes too long",
+    "src/cli.ts": "runs at every start of the command line, where loading Effect takes too long",
+    "src/cli/": "runs at every start of the command line, where loading Effect takes too long",
+    "src/cli/local.ts": "runs at every start of the command line, where loading Effect takes too long"
+  }
 }

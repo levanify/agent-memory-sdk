@@ -15,7 +15,8 @@ export interface DbOptions {
 const VERSIONS = { table: 'schema_version', lock: 727274 };
 
 export const databaseAt = (url: string, options: DbOptions = {}) => Layer.unwrap(Effect.gen(function* () {
-  const common = { ...options, pool: options.pool ?? 5, url, name: 'memory', migrations: MIGRATIONS, versions: VERSIONS, longest: 'Infinity' as const };
+  // Whoever finds all connections in use waits, however long that takes, as in every version before.
+  const common = { ...options, pool: options.pool ?? 5, url, name: 'memory', migrations: MIGRATIONS, versions: VERSIONS, longest: 'Infinity' as const, patience: 'Infinity' as const };
   if (/^postgres(ql)?:\/\//.test(url)) return Database.layer(common);
   // A server with a database elsewhere never loads this one.
   const { vector } = yield* Effect.tryPromise({ try: () => import('@electric-sql/pglite-pgvector'), catch: (e) => new DatabaseNotOpened({ message: e instanceof Error ? e.message : String(e) }) });
